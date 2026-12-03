@@ -26,7 +26,7 @@ def _dealer_invoices_qs(dealer):
         Q(dealer=dealer)
         | Q(stock_request__dealer=dealer)
         | Q(dealer__isnull=True, stock_request__isnull=True, billed_to_name__iexact=dealer.business_name)
-    ).distinct()
+    )
 
 
 def _q2(val):

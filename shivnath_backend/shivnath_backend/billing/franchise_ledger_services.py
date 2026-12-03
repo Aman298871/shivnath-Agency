@@ -26,7 +26,13 @@ def _dealer_invoices_qs(dealer):
         Q(dealer=dealer)
         | Q(stock_request__dealer=dealer)
         | Q(dealer__isnull=True, stock_request__isnull=True, billed_to_name__iexact=dealer.business_name)
-    )
+    ).distinct()
+
+
+def _locked_dealer_invoices_qs(dealer):
+    """Fetch matching IDs first so PostgreSQL never runs SELECT DISTINCT / OUTER JOIN ... FOR UPDATE."""
+    inv_ids = list(_dealer_invoices_qs(dealer).values_list('id', flat=True))
+    return Invoice.objects.select_for_update().filter(id__in=inv_ids)
 
 
 def _q2(val):
@@ -40,7 +46,7 @@ def recalculate_dealer_financials(dealer):
     from authoritative invoices, payments, advances, and adjustments under row locks.
     """
     cp, _ = DealerCreditProfile.objects.select_for_update().get_or_create(dealer=dealer)
-    invoices = list(_dealer_invoices_qs(dealer).select_for_update())
+    invoices = list(_locked_dealer_invoices_qs(dealer))
 
     inv_outstanding = Decimal('0.00')
     for inv in invoices:
@@ -167,7 +173,7 @@ def record_franchise_payment_atomic(dealer, data, actor=None):
             req_amt = _q2(item.get('amount'))
             if not inv_id or req_amt <= Decimal('0.00'):
                 continue
-            inv = _dealer_invoices_qs(dealer).select_for_update().filter(id=int(inv_id)).first()
+            inv = _locked_dealer_invoices_qs(dealer).filter(id=int(inv_id)).first()
             if not inv:
                 raise ValidationError(f"Invoice #{inv_id} does not belong to {dealer.business_name}.")
             inv_bal = max(Decimal('0.00'), _q2(inv.grand_total) - _q2(inv.amount_paid))
@@ -181,8 +187,7 @@ def record_franchise_payment_atomic(dealer, data, actor=None):
             remaining_to_allocate -= req_amt
     elif alloc_mode != 'ADVANCE':
         open_invs = list(
-            _dealer_invoices_qs(dealer)
-            .select_for_update()
+            _locked_dealer_invoices_qs(dealer)
             .exclude(status='PAID')
             .order_by('issued_at', 'id')
         )
@@ -306,7 +311,7 @@ def allocate_franchise_payment_atomic(dealer, payment_id, allocations, actor=Non
             continue
         if req_amt > rem:
             raise ValidationError(f"Requested allocation Rs.{req_amt} exceeds unallocated balance Rs.{rem}.")
-        inv = _dealer_invoices_qs(dealer).select_for_update().filter(id=int(inv_id)).first()
+        inv = _locked_dealer_invoices_qs(dealer).filter(id=int(inv_id)).first()
         if not inv:
             raise ValidationError(f"Invoice #{inv_id} not found for dealer.")
         inv_bal = max(Decimal('0.00'), _q2(inv.grand_total) - _q2(inv.amount_paid))
@@ -427,7 +432,7 @@ def create_franchise_ledger_adjustment_atomic(dealer, adjustment_type, amount, r
     adj_type = 'ADJUSTMENT_CREDIT' if 'CREDIT' in str(adjustment_type).upper() else 'ADJUSTMENT_DEBIT'
     inv = None
     if invoice_id:
-        inv = _dealer_invoices_qs(dealer).select_for_update().filter(id=int(invoice_id)).first()
+        inv = _locked_dealer_invoices_qs(dealer).filter(id=int(invoice_id)).first()
         if not inv:
             raise ValidationError(f"Invoice #{invoice_id} does not belong to {dealer.business_name}.")
         if adj_type == 'ADJUSTMENT_CREDIT':

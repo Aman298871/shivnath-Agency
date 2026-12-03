@@ -116,11 +116,33 @@ class ProductionBatch(models.Model):
         default=0.00,
         help_text="Frozen BOM unit production cost snapshot at manufacture time"
     )
+    additional_charges = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    per_unit_additional_charges = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    margin_type = models.CharField(
+        max_length=20,
+        choices=[('NONE', 'No Margin'), ('PERCENT', 'Percentage Markup'), ('FLAT_PER_UNIT', 'Flat Per Unit')],
+        default='NONE'
+    )
+    margin_value = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    selling_price_per_unit = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    total_order_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    discount_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0.00)
+    gst_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    final_order_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    amount_received = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    is_custom_batch = models.BooleanField(default=False)
     client_name = models.CharField(
         max_length=255,
         blank=True,
         default='',
         help_text="Customer / client name for bulk custom order (e.g. Digital Marketing Wala)"
+    )
+    client_contact = models.CharField(
+        max_length=100,
+        blank=True,
+        default='',
+        help_text="Customer phone / email / reference"
     )
     linked_order = models.ForeignKey(
         'orders.Order',
@@ -129,6 +151,18 @@ class ProductionBatch(models.Model):
         on_delete=models.SET_NULL,
         related_name='production_batches',
         help_text="Linked Customer / Client Bulk Order"
+    )
+    bottle_specification = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        help_text="Custom bottle design / neck / mold specification"
+    )
+    cap_specification = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        help_text="Custom cap color / type specification"
     )
     label_requirement = models.CharField(
         max_length=255,
@@ -142,10 +176,38 @@ class ProductionBatch(models.Model):
         default='',
         help_text="Printing / branding specification"
     )
+    packaging_requirement = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        help_text="Custom carton / shrink-wrap packaging requirement"
+    )
     branding_requirement = models.TextField(
         blank=True,
         default='',
         help_text="Branding notes / instructions"
+    )
+    special_instructions = models.TextField(
+        blank=True,
+        default='',
+        help_text="Additional customer special instructions"
+    )
+    custom_workflow_status = models.CharField(
+        max_length=40,
+        choices=[
+            ('DRAFT', 'Draft'),
+            ('AWAITING_CUSTOMER_CONFIRMATION', 'Awaiting Customer Confirmation'),
+            ('APPROVED', 'Approved'),
+            ('PRODUCTION_PENDING', 'Production Pending'),
+            ('PRODUCTION_IN_PROGRESS', 'Production In Progress'),
+            ('PRODUCTION_COMPLETED', 'Production Completed'),
+            ('READY_FOR_DISPATCH', 'Ready for Dispatch'),
+            ('DISPATCHED', 'Dispatched'),
+            ('DELIVERED', 'Delivered'),
+            ('ON_HOLD', 'On Hold'),
+            ('CANCELLED', 'Cancelled'),
+        ],
+        default='PRODUCTION_COMPLETED',
     )
     shelf_life_days = models.PositiveIntegerField(
         null=True,
@@ -407,13 +469,21 @@ class DealerStockRequest(models.Model):
     Supports full partial lifecycle: Requested -> Approved -> Prepared -> Dispatched -> Received.
     """
     STATUS_CHOICES = [
-        ('REQUESTED', 'Requested by Dealer'),
-        ('APPROVED', 'Approved by Admin (Can be partial)'),
+        ('REQUESTED', 'Order Received'),
+        ('UNDER_REVIEW', 'Under Review'),
+        ('APPROVED', 'Approved by Admin'),
+        ('PRODUCTION_PENDING', 'Production Pending'),
+        ('PRODUCTION_IN_PROGRESS', 'Production in Progress'),
+        ('PRODUCTION_COMPLETED', 'Production Completed'),
         ('PREPARED', 'Prepared in Plant Warehouse'),
-        ('DISPATCHED', 'Dispatched to Dealer (Can be partial)'),
-        ('RECEIVED', 'Received & Confirmed by Dealer'),
+        ('READY_FOR_DISPATCH', 'Ready for Dispatch'),
+        ('DISPATCHED', 'Dispatched'),
+        ('RECEIVED', 'Delivered / Received'),
+        ('COMPLETED', 'Delivered / Completed'),
         ('PARTIALLY_FULFILLED', 'Partially Fulfilled'),
-        ('REJECTED', 'Rejected by Admin'),
+        ('ON_HOLD', 'On Hold'),
+        ('REJECTED', 'Rejected'),
+        ('CANCELLED', 'Cancelled'),
     ]
 
     request_number = models.CharField(max_length=50, unique=True, db_index=True)
@@ -999,3 +1069,51 @@ class StockAlertRecord(models.Model):
 
     def __str__(self):
         return f"[{self.status}] {self.alert_type} - {self.product_sku} (Batch: {self.batch_number}, Pending: {self.pending_quantity})"
+
+
+class ProductionBatchComponentCost(models.Model):
+    """Per-batch customizable component-wise pricing for custom production batches without altering global catalog prices."""
+    batch = models.ForeignKey(ProductionBatch, on_delete=models.CASCADE, related_name='component_costs')
+    component_name = models.CharField(max_length=150)
+    raw_material = models.ForeignKey(RawMaterial, null=True, blank=True, on_delete=models.SET_NULL, related_name='batch_component_usages')
+    quantity_per_unit = models.DecimalField(max_digits=10, decimal_places=4, default=1.0000)
+    unit_price = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    cost_per_unit = models.DecimalField(max_digits=12, decimal_places=4, default=0.0000)
+    total_component_cost = models.DecimalField(max_digits=14, decimal_places=2, default=0.00)
+    remarks = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['id']
+
+    def __str__(self):
+        return f"{self.batch.batch_number} :: {self.component_name} (₹{self.cost_per_unit}/unit)"
+
+
+class ProductionBatchPriceAuditLog(models.Model):
+    """Audit trail for edits to custom batch component prices, charges, margin, or selling price."""
+    batch = models.ForeignKey(ProductionBatch, on_delete=models.CASCADE, related_name='price_audit_logs')
+    changed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='batch_price_audits')
+    action = models.CharField(max_length=50, default='PRICING_UPDATED')
+    old_summary = models.JSONField(default=dict, blank=True)
+    new_summary = models.JSONField(default=dict, blank=True)
+    notes = models.TextField(blank=True, default='')
+    changed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-changed_at']
+
+
+class DealerStockRequestStatusHistory(models.Model):
+    """Complete chronological status timeline for Dealer Orders / DealerStockRequest."""
+    stock_request = models.ForeignKey(DealerStockRequest, on_delete=models.CASCADE, related_name='status_history')
+    old_status = models.CharField(max_length=40, blank=True, default='')
+    new_status = models.CharField(max_length=40)
+    changed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='dealer_stock_status_changes')
+    notes = models.TextField(blank=True, default='')
+    reason = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']

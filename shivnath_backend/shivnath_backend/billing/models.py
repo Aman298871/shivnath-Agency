@@ -23,6 +23,9 @@ class CompanyBillingProfile(models.Model):
     igst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('18.00'))
     is_price_inclusive_gst = models.BooleanField(default=True, help_text="True if product prices already include GST, False if added on top (exclusive)")
     is_delivery_taxable = models.BooleanField(default=False, help_text="True if delivery charges are subject to GST")
+    gst_enabled = models.BooleanField(default=True, help_text="Master toggle for applying GST across new transactions")
+    gst_effective_date = models.DateField(null=True, blank=True, help_text="Effective date from which this GST configuration applies")
+    round_off_enabled = models.BooleanField(default=False, help_text="Auto round-off final payable totals to nearest rupee")
     bank_name = models.CharField(max_length=150, blank=True, default='')
     bank_account_number = models.CharField(max_length=50, blank=True, default='')
     bank_ifsc_code = models.CharField(max_length=30, blank=True, default='')
@@ -151,6 +154,12 @@ class DealerCreditProfile(models.Model):
         decimal_places=2,
         default=Decimal('0.00')
     )
+    unallocated_advance = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        help_text="Advance / unallocated credit balance available to adjust against invoices"
+    )
 
     credit_status = models.CharField(
         max_length=30,
@@ -208,6 +217,14 @@ class Invoice(models.Model):
         on_delete=models.SET_NULL,
         related_name='invoice'
     )
+    dealer = models.ForeignKey(
+        'accounts.FranchiseProfile',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='invoices',
+        help_text="Associated franchise account for wholesale/dealer invoices"
+    )
     invoice_type = models.CharField(
         max_length=40,
         choices=INVOICE_TYPE_CHOICES,
@@ -217,9 +234,13 @@ class Invoice(models.Model):
     billed_to_gstin = models.CharField(max_length=30, blank=True, default='')
     billed_to_address = models.TextField(blank=True, default='')
     subtotal = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    cgst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'))
+    sgst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'))
+    igst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'))
     cgst_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
     sgst_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
     igst_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    round_off_amount = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal('0.00'))
     delivery_charges = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
     tax_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('18.00'), help_text="Authoritative GST rate (%) applied to this invoice")
     taxable_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), help_text="Net taxable value before tax")
@@ -378,3 +399,125 @@ class PaymentTransaction(models.Model):
 
     def __str__(self):
         return f"PAY-{self.transaction_number} -> {self.invoice.invoice_number} (₹{self.amount_paid}) [{self.payment_status}]"
+
+
+class GSTConfigurationAuditLog(models.Model):
+    """Immutable audit log whenever centralized GST configuration changes."""
+    old_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('18.00'))
+    new_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('18.00'))
+    old_gst_enabled = models.BooleanField(default=True)
+    new_gst_enabled = models.BooleanField(default=True)
+    old_is_inclusive = models.BooleanField(default=True)
+    new_is_inclusive = models.BooleanField(default=True)
+    effective_date = models.DateField(null=True, blank=True)
+    changed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='gst_audit_changes')
+    changed_at = models.DateTimeField(auto_now_add=True)
+    notes = models.TextField(blank=True, default='')
+
+    class Meta:
+        ordering = ['-changed_at']
+
+    def __str__(self):
+        return f"GST {self.old_rate}% -> {self.new_rate}% (Effective: {self.effective_date})"
+
+
+class FranchisePayment(models.Model):
+    """Franchise payment receipt supporting partial, multi-invoice allocations, and advance balances."""
+    PAYMENT_MODE_CHOICES = [
+        ('CASH', 'Cash'),
+        ('UPI', 'UPI'),
+        ('BANK_TRANSFER', 'Bank Transfer'),
+        ('CHEQUE', 'Cheque'),
+        ('OTHER', 'Other'),
+    ]
+    STATUS_CHOICES = [
+        ('ACTIVE', 'Active'),
+        ('REVERSED', 'Reversed'),
+    ]
+
+    payment_number = models.CharField(max_length=80, unique=True, db_index=True)
+    dealer = models.ForeignKey('accounts.FranchiseProfile', on_delete=models.CASCADE, related_name='franchise_payments')
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    allocated_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    unallocated_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    payment_mode = models.CharField(max_length=30, choices=PAYMENT_MODE_CHOICES, default='BANK_TRANSFER')
+    payment_date = models.DateTimeField()
+    reference_number = models.CharField(max_length=120, blank=True, default='')
+    receipt_file = models.FileField(upload_to='franchise_payment_receipts/', null=True, blank=True)
+    remarks = models.TextField(blank=True, default='')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='ACTIVE', db_index=True)
+    recorded_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='recorded_franchise_payments')
+    reversed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='reversed_franchise_payments')
+    reversed_at = models.DateTimeField(null=True, blank=True)
+    reversal_reason = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-payment_date', '-id']
+
+    def __str__(self):
+        return f"{self.payment_number} - {self.dealer.business_name} (₹{self.amount}) [{self.status}]"
+
+
+class FranchisePaymentAllocation(models.Model):
+    """Auditable allocation linking a FranchisePayment (or advance) to specific Invoice(s)."""
+    payment = models.ForeignKey(FranchisePayment, on_delete=models.CASCADE, related_name='allocations')
+    invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name='franchise_allocations')
+    allocated_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    allocated_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='franchise_payment_allocations')
+    allocated_at = models.DateTimeField(auto_now_add=True)
+    is_reversed = models.BooleanField(default=False, db_index=True)
+    notes = models.TextField(blank=True, default='')
+
+    class Meta:
+        ordering = ['-allocated_at', '-id']
+
+
+class FranchiseLedgerEntry(models.Model):
+    """Persisted chronological financial statement & double-entry ledger per Franchise."""
+    ENTRY_TYPE_CHOICES = [
+        ('DEBIT_INVOICE', 'Invoice / Debit'),
+        ('CREDIT_PAYMENT', 'Payment Receipt'),
+        ('CREDIT_ADVANCE', 'Advance Credit'),
+        ('ADJUSTMENT_CREDIT', 'Credit Adjustment / Return'),
+        ('ADJUSTMENT_DEBIT', 'Debit Adjustment'),
+        ('REVERSAL', 'Payment Reversal'),
+        ('CREDIT_LIMIT_CHANGE', 'Credit Limit Updated'),
+    ]
+
+    dealer = models.ForeignKey('accounts.FranchiseProfile', on_delete=models.CASCADE, related_name='ledger_entries')
+    entry_date = models.DateTimeField(db_index=True)
+    entry_type = models.CharField(max_length=30, choices=ENTRY_TYPE_CHOICES, db_index=True)
+    reference_type = models.CharField(max_length=40, blank=True, default='')
+    reference_id = models.PositiveIntegerField(null=True, blank=True)
+    document_number = models.CharField(max_length=100, blank=True, default='')
+    description = models.TextField(blank=True, default='')
+    debit_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    credit_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    running_balance = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='franchise_ledger_entries')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['entry_date', 'id']
+        indexes = [
+            models.Index(fields=['dealer', 'entry_date']),
+        ]
+
+
+class FranchiseCreditLimitAudit(models.Model):
+    """Audit log of all changes to Franchise credit limit, terms, and status."""
+    dealer = models.ForeignKey('accounts.FranchiseProfile', on_delete=models.CASCADE, related_name='credit_limit_audits')
+    old_limit = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    new_limit = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    old_terms_days = models.PositiveIntegerField(default=15)
+    new_terms_days = models.PositiveIntegerField(default=15)
+    old_status = models.CharField(max_length=30, blank=True, default='')
+    new_status = models.CharField(max_length=30, blank=True, default='')
+    changed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='credit_limit_changes')
+    changed_at = models.DateTimeField(auto_now_add=True)
+    notes = models.TextField(blank=True, default='')
+
+    class Meta:
+        ordering = ['-changed_at']
+

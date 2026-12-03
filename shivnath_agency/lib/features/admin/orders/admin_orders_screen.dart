@@ -878,8 +878,15 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                                   children: [
                                     const Icon(Icons.pause_circle_filled_rounded, color: Color(0xFFB45309), size: 20),
                                     const SizedBox(width: 8),
-                                    const Text('Order is ON HOLD', style: TextStyle(color: Color(0xFF92400E), fontWeight: FontWeight.bold, fontSize: 13)),
-                                    const Spacer(),
+                                    const Expanded(
+                                      child: Text(
+                                        'Order is ON HOLD',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(color: Color(0xFF92400E), fontWeight: FontWeight.bold, fontSize: 13),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
                                     OutlinedButton.icon(
                                       style: OutlinedButton.styleFrom(
                                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../../core/providers/auth_provider.dart';
+import '../../../core/services/gst_config_service.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/product_thumbnail.dart';
 import '../../../core/repositories/product_repository.dart';
@@ -1770,8 +1771,17 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
       text: (product?['retail_mrp'] ?? product?['mrp'])?.toString() ?? '',
     );
     final gstController = TextEditingController(
-      text: product?['gst']?.toString() ?? '18',
+      text: product?['gst']?.toString() ?? '',
     );
+    if (gstController.text.isEmpty) {
+      GstConfigService().getActiveConfig().then((cfg) {
+        if (gstController.text.isEmpty) {
+          gstController.text = cfg.effectiveGstRate.truncateToDouble() == cfg.effectiveGstRate
+              ? cfg.effectiveGstRate.toInt().toString()
+              : cfg.effectiveGstRate.toStringAsFixed(2);
+        }
+      });
+    }
     final stockController = TextEditingController(
       text: product?['stock']?.toString() ?? '0',
     );

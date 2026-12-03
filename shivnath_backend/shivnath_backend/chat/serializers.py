@@ -40,7 +40,26 @@ class QuotationSerializer(serializers.ModelSerializer):
             'unit_price',
             'total_price',
             'discount_percent',
+            'discount_amount',
             'additional_charges',
+            'taxable_amount',
+            'gst_rate',
+            'cgst_rate',
+            'sgst_rate',
+            'igst_rate',
+            'cgst_amount',
+            'sgst_amount',
+            'igst_amount',
+            'total_tax',
+            'round_off_amount',
+            'is_price_inclusive_gst',
+            'gst_state_name',
+            'place_of_supply',
+            'is_intra_state',
+            'items_json',
+            'financial_snapshot',
+            'version',
+            'parent_quotation',
             'final_amount',
             'applicable_terms',
             'notes',
@@ -76,7 +95,19 @@ class QuotationSerializer(serializers.ModelSerializer):
             'accepted_at',
             'accepted_by',
             'status_history',
+            'version',
+            'parent_quotation',
         ]
+
+    def validate_items_json(self, value):
+        import json as _json
+        if isinstance(value, str):
+            try:
+                parsed = _json.loads(value)
+                return parsed if isinstance(parsed, list) else []
+            except Exception:
+                return []
+        return value if isinstance(value, list) else []
 
     def get_has_pdf(self, obj):
         return bool(obj.pdf_file and hasattr(obj.pdf_file, 'name') and obj.pdf_file.name)

@@ -67,9 +67,13 @@ class OrderItemSerializer(serializers.ModelSerializer):
 
     def get_gst_percent(self, obj):
         p = self._get_product_safe(obj)
-        if p and hasattr(p, 'gst'):
+        if p and getattr(p, 'gst', None) is not None:
             return float(p.gst)
-        return 18.0
+        try:
+            from billing.tax_calculator import get_active_gst_config
+            return float(get_active_gst_config()['gst_rate'])
+        except Exception:
+            return 0.0
 
     def get_package_type(self, obj):
         p = self._get_product_safe(obj)
@@ -1188,4 +1192,4 @@ class CustomBrandedOrderRequestSerializer(serializers.ModelSerializer):
     def validate_quantity(self, value):
         if value is None or value <= 0:
             raise serializers.ValidationError("Quantity must be greater than zero.")
-        return value
+        return value

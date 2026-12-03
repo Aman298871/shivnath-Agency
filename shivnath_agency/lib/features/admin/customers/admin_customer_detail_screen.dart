@@ -318,6 +318,8 @@ class _AdminCustomerDetailScreenState extends State<AdminCustomerDetailScreen>
           color: Colors.white,
           child: TabBar(
             controller: _tabController,
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
             labelColor: const Color(0xFF0284C7),
             unselectedLabelColor: const Color(0xFF64748B),
             indicatorColor: const Color(0xFF0284C7),
@@ -809,10 +811,15 @@ class _AdminCustomerDetailScreenState extends State<AdminCustomerDetailScreen>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Total Amount: ₹${grandTotal.toStringAsFixed(2)}',
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF16A34A)),
+              Expanded(
+                child: Text(
+                  'Total Amount: ₹${grandTotal.toStringAsFixed(2)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF16A34A)),
+                ),
               ),
+              const SizedBox(width: 8),
               OutlinedButton(
                 onPressed: () {
                   final dbId = o['id'] is int ? o['id'] as int : int.tryParse('${o['id']}') ?? 0;

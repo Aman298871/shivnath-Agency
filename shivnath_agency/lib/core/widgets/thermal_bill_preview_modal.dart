@@ -278,8 +278,8 @@ class _ThermalBillPreviewModalState extends State<ThermalBillPreviewModal> {
         final rateStr = _igstRate.toStringAsFixed(_igstRate.truncateToDouble() == _igstRate ? 0 : 1);
         buffer.writeln('IGST ($rateStr%)   : Rs. ${_tax.toStringAsFixed(2)}');
       } else {
-        final cRate = _cgstRate > 0 ? _cgstRate : (_taxRate > 0 ? _taxRate / 2 : 9.0);
-        final sRate = _sgstRate > 0 ? _sgstRate : (_taxRate > 0 ? _taxRate / 2 : 9.0);
+        final cRate = _cgstRate > 0 ? _cgstRate : (_taxRate > 0 ? _taxRate / 2 : 0.0);
+        final sRate = _sgstRate > 0 ? _sgstRate : (_taxRate > 0 ? _taxRate / 2 : 0.0);
         final cStr = cRate.toStringAsFixed(cRate.truncateToDouble() == cRate ? 0 : 1);
         final sStr = sRate.toStringAsFixed(sRate.truncateToDouble() == sRate ? 0 : 1);
         buffer.writeln('CGST ($cStr%)   : Rs. ${(_tax / 2).toStringAsFixed(2)}');
@@ -796,11 +796,11 @@ class _ThermalBillPreviewModalState extends State<ThermalBillPreviewModal> {
                                 )
                               else ...[
                                 _buildThermalSummaryRow(
-                                  'CGST (${(_cgstRate > 0 ? _cgstRate : (_taxRate > 0 ? _taxRate / 2 : 9.0)).toStringAsFixed((_cgstRate > 0 ? _cgstRate : (_taxRate > 0 ? _taxRate / 2 : 9.0)).truncateToDouble() == (_cgstRate > 0 ? _cgstRate : (_taxRate > 0 ? _taxRate / 2 : 9.0)) ? 0 : 1)}%)',
+                                  'CGST (${(_cgstRate > 0 ? _cgstRate : (_taxRate > 0 ? _taxRate / 2 : 0.0)).toStringAsFixed((_cgstRate > 0 ? _cgstRate : (_taxRate > 0 ? _taxRate / 2 : 0.0)).truncateToDouble() == (_cgstRate > 0 ? _cgstRate : (_taxRate > 0 ? _taxRate / 2 : 0.0)) ? 0 : 1)}%)',
                                   '₹${(_tax / 2).toStringAsFixed(2)}',
                                 ),
                                 _buildThermalSummaryRow(
-                                  'SGST (${(_sgstRate > 0 ? _sgstRate : (_taxRate > 0 ? _taxRate / 2 : 9.0)).toStringAsFixed((_sgstRate > 0 ? _sgstRate : (_taxRate > 0 ? _taxRate / 2 : 9.0)).truncateToDouble() == (_sgstRate > 0 ? _sgstRate : (_taxRate > 0 ? _taxRate / 2 : 9.0)) ? 0 : 1)}%)',
+                                  'SGST (${(_sgstRate > 0 ? _sgstRate : (_taxRate > 0 ? _taxRate / 2 : 0.0)).toStringAsFixed((_sgstRate > 0 ? _sgstRate : (_taxRate > 0 ? _taxRate / 2 : 0.0)).truncateToDouble() == (_sgstRate > 0 ? _sgstRate : (_taxRate > 0 ? _taxRate / 2 : 0.0)) ? 0 : 1)}%)',
                                   '₹${(_tax / 2).toStringAsFixed(2)}',
                                 ),
                               ],

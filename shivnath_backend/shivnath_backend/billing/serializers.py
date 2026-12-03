@@ -1,6 +1,42 @@
 from decimal import Decimal
 from rest_framework import serializers
-from billing.models import CompanyBillingProfile, DealerCreditProfile, Invoice, PaymentTransaction
+from billing.models import (
+    CompanyBillingProfile,
+    DealerCreditProfile,
+    Invoice,
+    PaymentTransaction,
+    GSTConfigurationAuditLog,
+    FranchisePayment,
+    FranchisePaymentAllocation,
+    FranchiseLedgerEntry,
+    FranchiseCreditLimitAudit,
+)
+
+
+class GSTConfigurationAuditLogSerializer(serializers.ModelSerializer):
+    changed_by_name = serializers.SerializerMethodField()
+
+    def get_changed_by_name(self, obj):
+        if obj.changed_by:
+            return obj.changed_by.get_full_name() or obj.changed_by.username or obj.changed_by.email
+        return 'System'
+
+    class Meta:
+        model = GSTConfigurationAuditLog
+        fields = [
+            'id',
+            'old_rate',
+            'new_rate',
+            'old_gst_enabled',
+            'new_gst_enabled',
+            'old_is_inclusive',
+            'new_is_inclusive',
+            'effective_date',
+            'notes',
+            'changed_by',
+            'changed_by_name',
+            'changed_at',
+        ]
 
 
 class CompanyBillingProfileSerializer(serializers.ModelSerializer):
@@ -15,11 +51,19 @@ class DealerCreditProfileSerializer(serializers.ModelSerializer):
     dealer_code = serializers.CharField(source='dealer.dealer_code', read_only=True)
     current_balance = serializers.DecimalField(source='current_outstanding', max_digits=12, decimal_places=2, read_only=True)
     available_credit = serializers.SerializerMethodField()
+    credit_utilization_percent = serializers.SerializerMethodField()
 
     def get_available_credit(self, obj):
         limit = obj.credit_limit or Decimal('0.00')
         out = obj.current_outstanding or Decimal('0.00')
         return max(Decimal('0.00'), limit - out)
+
+    def get_credit_utilization_percent(self, obj):
+        limit = obj.credit_limit or Decimal('0.00')
+        out = obj.current_outstanding or Decimal('0.00')
+        if limit <= Decimal('0.00'):
+            return 0.0
+        return round(float((out / limit) * Decimal('100.00')), 2)
 
     class Meta:
         model = DealerCreditProfile
@@ -32,7 +76,9 @@ class DealerCreditProfileSerializer(serializers.ModelSerializer):
             'payment_terms_days',
             'current_outstanding',
             'current_balance',
+            'unallocated_advance',
             'available_credit',
+            'credit_utilization_percent',
             'credit_status',
             'last_payment_date',
             'updated_at',
@@ -104,6 +150,7 @@ class InvoiceSerializer(serializers.ModelSerializer):
         fields = [
             'id',
             'invoice_number',
+            'dealer',
             'order',
             'order_number',
             'order_source',
@@ -116,9 +163,15 @@ class InvoiceSerializer(serializers.ModelSerializer):
             'dealer_name',
             'franchise_name',
             'subtotal',
+            'taxable_amount',
+            'tax_rate',
+            'cgst_rate',
+            'sgst_rate',
+            'igst_rate',
             'cgst_amount',
             'sgst_amount',
             'igst_amount',
+            'round_off_amount',
             'delivery_charges',
             'discount_amount',
             'points_discount_amount',

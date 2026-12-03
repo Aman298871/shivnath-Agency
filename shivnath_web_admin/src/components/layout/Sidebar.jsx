@@ -16,6 +16,14 @@ import {
   Factory,
   FileText,
   Target,
+  FlaskConical,
+  Truck,
+  TrendingUp,
+  Bot,
+  MessageSquare,
+  Contact,
+  Bell,
+  Settings,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -28,14 +36,23 @@ export default function Sidebar({ isOpen, onClose }) {
     { name: 'Customers CRM', path: '/customers', icon: Users, module: 'customers', action: 'view' },
     { name: 'Leads & Follow-ups', path: '/leads', icon: Target, module: 'customers', action: 'view' },
     { name: 'Franchise Dealers', path: '/franchises', icon: Store, module: 'dealers', action: 'view' },
+    { name: 'FSSAI Review Queue', path: '/fssai-review', icon: ShieldCheck, module: 'dealers', action: 'view' },
+    { name: 'User Directory', path: '/users', icon: Contact, module: 'customers', action: 'view' },
     { name: 'Master Catalog', path: '/products', icon: Package, module: 'products', action: 'view' },
-    { name: 'Plant Stock & ERP', path: '/plant-stock', icon: Factory, module: 'inventory', action: 'view' },
+    { name: 'BOM & Recipe Master', path: '/bom-recipes', icon: FlaskConical, module: 'products', action: 'view' },
+    { name: 'Suppliers', path: '/suppliers', icon: Truck, module: 'inventory', action: 'view' },
+    { name: 'Plant Stock & Dispatch', path: '/plant-stock', icon: Factory, module: 'inventory', action: 'view' },
     { name: 'Quotations', path: '/quotations', icon: FileText, module: 'billing', action: 'view' },
     { name: 'MOQ & Delivery Slabs', path: '/moq-delivery', icon: Layers, module: 'moq', action: 'view' },
     { name: 'Billing & Payments', path: '/billing', icon: Receipt, module: 'billing', action: 'view' },
-    { name: 'Employees & RBAC', path: '/employees', icon: ShieldCheck, module: 'employees', action: 'view' },
-    { name: 'Reports & P&L', path: '/reports', icon: BarChart3, module: 'reports', action: 'view' },
+    { name: 'Reports & Daily P&L', path: '/reports', icon: BarChart3, module: 'reports', action: 'view' },
+    { name: 'Staff Governance', path: '/employees', icon: ShieldCheck, module: 'employees', action: 'view' },
+    { name: 'Staff Performance', path: '/staff-performance', icon: TrendingUp, module: 'employees', action: 'view' },
+    { name: 'Chatbot Builder', path: '/chatbot-builder', icon: Bot, module: 'customers', action: 'view' },
+    { name: 'Customer Inquiries', path: '/inquiries', icon: MessageSquare, module: 'customers', action: 'view' },
+    { name: 'Notifications', path: '/notifications', icon: Bell, module: 'dashboard', action: 'view' },
     { name: 'System Activity Logs', path: '/activity', icon: Activity, module: 'activity', action: 'view' },
+    { name: 'Settings', path: '/settings', icon: Settings, module: 'employees', action: 'view' },
   ];
 
   const visibleNav = navItems.filter((item) => {
@@ -46,7 +63,7 @@ export default function Sidebar({ isOpen, onClose }) {
   return (
     <aside
       className={`fixed inset-y-0 left-0 z-50 w-64 bg-slate-900 text-white flex flex-col transition-transform duration-200 ease-in-out lg:static lg:translate-x-0 ${
-        isOpen ? 'translate-x-0' : '-translate-x-0 -translate-x-full'
+        isOpen ? 'translate-x-0' : '-translate-x-full'
       }`}
     >
       {/* Brand Header */}

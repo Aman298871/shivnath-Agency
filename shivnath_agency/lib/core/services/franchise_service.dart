@@ -264,6 +264,104 @@ Future<Map<String, dynamic>> createFranchise({
     }
   }
 
+  /// Fetch dedicated Admin FSSAI Verification Review Queue
+  Future<Map<String, dynamic>> getFssaiReviewQueue({String status = 'ALL', String search = ''}) async {
+    try {
+      final uri = Uri.parse('${AppConstants.apiBaseUrl}/api/accounts/fssai/review-queue/').replace(
+        queryParameters: {
+          'status': status,
+          if (search.trim().isNotEmpty) 'search': search.trim(),
+        },
+      );
+      final response = await http
+          .get(uri, headers: await _headers())
+          .timeout(const Duration(seconds: 15));
+      final decoded = response.body.isNotEmpty ? jsonDecode(response.body) : {};
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return {'success': true, 'data': decoded};
+      }
+      return {'success': false, 'message': decoded['message'] ?? 'Failed to load FSSAI review queue.'};
+    } catch (_) {
+      return {'success': false, 'message': 'Server unavailable. Please try again.'};
+    }
+  }
+
+  /// Role-gated Admin FSSAI review action
+  Future<Map<String, dynamic>> reviewFssai({
+    required int franchiseId,
+    required String action,
+    String reason = '',
+    String notes = '',
+    String evidence = '',
+    String officialBusinessName = '',
+    String officialReference = '',
+    String? officialExpiryDate,
+    String? exceptionExpiryDate,
+    bool confirmAuthoritativeCheck = true,
+  }) async {
+    try {
+      final response = await http
+          .post(
+            Uri.parse('${AppConstants.apiBaseUrl}/api/accounts/fssai/$franchiseId/review/'),
+            headers: await _headers(),
+            body: jsonEncode({
+              'action': action,
+              'reason': reason,
+              'notes': notes,
+              'evidence': evidence,
+              'official_business_name': officialBusinessName,
+              'official_reference': officialReference,
+              if (officialExpiryDate != null && officialExpiryDate.isNotEmpty)
+                'official_expiry_date': officialExpiryDate,
+              if (exceptionExpiryDate != null && exceptionExpiryDate.isNotEmpty)
+                'exception_expiry_date': exceptionExpiryDate,
+              'confirm_authoritative_check': confirmAuthoritativeCheck,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+      final decoded = response.body.isNotEmpty ? jsonDecode(response.body) : {};
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return {'success': true, 'data': decoded, 'message': decoded['message'] ?? 'FSSAI decision saved.'};
+      }
+      return {'success': false, 'message': decoded['message'] ?? 'Failed to apply FSSAI action.'};
+    } catch (_) {
+      return {'success': false, 'message': 'Server unavailable. Please try again.'};
+    }
+  }
+
+  /// Upload replacement FSSAI certificate (triggers re-verification, preserves history)
+  Future<Map<String, dynamic>> reuploadFssaiCertificate({
+    required List<int> fileBytes,
+    required String fileName,
+    int? franchiseId,
+    String? fssaiNumber,
+    String? expiryDate,
+  }) async {
+    try {
+      final request = http.MultipartRequest(
+        'POST',
+        Uri.parse('${AppConstants.apiBaseUrl}/api/accounts/fssai/reupload/'),
+      );
+      final headers = await _headers();
+      headers.remove('Content-Type');
+      request.headers.addAll(headers);
+      if (franchiseId != null) request.fields['franchise_id'] = franchiseId.toString();
+      if (fssaiNumber != null && fssaiNumber.isNotEmpty) request.fields['fssai_number'] = fssaiNumber;
+      if (expiryDate != null && expiryDate.isNotEmpty) request.fields['fssai_expiry_date'] = expiryDate;
+      request.files.add(http.MultipartFile.fromBytes('document_file', fileBytes, filename: fileName));
+
+      final streamed = await request.send().timeout(const Duration(seconds: 25));
+      final response = await http.Response.fromStream(streamed);
+      final decoded = response.body.isNotEmpty ? jsonDecode(response.body) : {};
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return {'success': true, 'data': decoded, 'message': decoded['message'] ?? 'Certificate re-uploaded.'};
+      }
+      return {'success': false, 'message': decoded['message'] ?? 'Failed to upload replacement certificate.'};
+    } catch (_) {
+      return {'success': false, 'message': 'Server unavailable. Please try again.'};
+    }
+  }
+
   // ---------------------------------------
   // REJECT
   // ---------------------------------------

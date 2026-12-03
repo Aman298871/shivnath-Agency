@@ -1,12 +1,43 @@
 import React, { useState } from 'react';
-import { Menu, Bell, Wifi, WifiOff, RefreshCw, LogOut, Shield } from 'lucide-react';
+import { Menu, Bell, Wifi, WifiOff, RefreshCw, LogOut, Shield, ArrowRight } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useRealTime } from '../../context/RealTimeContext';
+import apiClient from '../../api/client';
 
 export default function Header({ onMenuToggle }) {
+  const navigate = useNavigate();
   const { user, logout } = useAuth();
-  const { syncStatus, unreadCount, notifications, markAllAsRead, clearNotifications, reconnect } = useRealTime();
+  const { syncStatus, unreadCount, notifications, markAllAsRead, clearNotifications, refreshNotifications, reconnect } = useRealTime();
   const [showNotifications, setShowNotifications] = useState(false);
+
+  const handleNotificationClick = async (n) => {
+    setShowNotifications(false);
+    const numId = Number(n.id);
+    if (!n.read && Number.isFinite(numId) && String(n.id).match(/^\d+$/)) {
+      try {
+        await apiClient.post('/api/notifications/notifications/', { id: numId });
+        refreshNotifications?.();
+      } catch {
+        // continue navigation
+      }
+    }
+    const t = `${n.notification_type || n.type || ''} ${n.title || ''}`.toLowerCase();
+    const refId = n.reference_id || n.payload?.reference_id || n.payload?.franchise_id || n.payload?.request_id || n.payload?.order_id;
+    if (t.includes('stock_alert') || t.includes('stock_request') || t.includes('stock request') || t.includes('dealer_stock')) {
+      navigate(refId ? `/plant-stock?tab=requests&requestId=${encodeURIComponent(refId)}` : '/plant-stock?tab=requests');
+    } else if (t.includes('franchise') || t.includes('dealer') || t.includes('kyc')) {
+      navigate(refId ? `/franchises?franchiseId=${encodeURIComponent(refId)}` : '/franchises');
+    } else if (t.includes('payment') || t.includes('invoice')) {
+      navigate('/billing');
+    } else if (t.includes('order')) {
+      navigate(refId ? `/orders?orderId=${encodeURIComponent(refId)}` : '/orders');
+    } else if (t.includes('lead') || t.includes('followup')) {
+      navigate('/leads');
+    } else {
+      navigate('/notifications');
+    }
+  };
 
   return (
     <header className="flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8">
@@ -56,12 +87,8 @@ export default function Header({ onMenuToggle }) {
         {/* Notification Bell */}
         <div className="relative">
           <button
-            onClick={() => {
-              setShowNotifications((prev) => !prev);
-              if (!showNotifications && unreadCount > 0) {
-                markAllAsRead();
-              }
-            }}
+            onClick={() => setShowNotifications((prev) => !prev)}
+            aria-label="Notifications"
             className="relative rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
           >
             <Bell className="h-5 w-5" />
@@ -78,12 +105,24 @@ export default function Header({ onMenuToggle }) {
               <div className="flex items-center justify-between border-b border-slate-100 pb-2 mb-3">
                 <h4 className="text-sm font-bold text-slate-800">Real-Time Event Stream</h4>
                 {notifications.length > 0 && (
-                  <button
-                    onClick={clearNotifications}
-                    className="text-xs text-sky-600 hover:underline"
-                  >
-                    Clear All
-                  </button>
+                  <div className="flex items-center gap-3">
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={markAllAsRead}
+                        className="text-xs font-semibold text-emerald-600 hover:underline"
+                      >
+                        Mark All Read
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={clearNotifications}
+                      className="text-xs text-sky-600 hover:underline"
+                    >
+                      Clear All
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -94,9 +133,11 @@ export default function Header({ onMenuToggle }) {
                     </p>
                   ) : (
                     notifications.map((n) => (
-                      <div
+                      <button
+                        type="button"
                         key={n.id}
-                        className={`rounded-lg p-2.5 text-xs border transition-colors ${
+                        onClick={() => handleNotificationClick(n)}
+                        className={`w-full text-left rounded-lg p-2.5 text-xs border transition-colors hover:border-sky-300 cursor-pointer ${
                           n.read ? 'bg-slate-50 border-slate-100' : 'bg-sky-50/70 border-sky-100 font-medium'
                         }`}
                       >
@@ -111,9 +152,22 @@ export default function Header({ onMenuToggle }) {
                         <p className="text-slate-600 text-xs">
                           {n.message || JSON.stringify(n.payload || {})}
                         </p>
-                      </div>
+                      </button>
                     ))
                   )}
+                </div>
+                <div className="border-t border-slate-100 mt-3 pt-2 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowNotifications(false);
+                      navigate('/notifications');
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-sky-600 hover:text-sky-700 cursor-pointer"
+                  >
+                    <span>Open Notifications Center</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
                 </div>
             </div>
           )}

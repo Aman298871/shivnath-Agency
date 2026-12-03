@@ -313,7 +313,7 @@ class AdminAuditLogListView(APIView):
                 'id': log.id,
                 'actor_id': log.actor_id,
                 'actor_email': log.actor.email if log.actor else 'System',
-                'actor_name': log.actor.get_full_name() or (log.actor.username if log.actor else 'System'),
+                'actor_name': (log.actor.get_full_name() or log.actor.username) if log.actor else 'System',
                 'action': log.action,
                 'resource_type': log.resource_type,
                 'resource_id': log.resource_id,

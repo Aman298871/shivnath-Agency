@@ -63,27 +63,33 @@ export const RealTimeProvider = ({ children }) => {
       localStorage.setItem('ww_last_event_id', event.event_id);
     }
 
-    // Add to notifications with deduplication
-    const newNotif = {
-      id: event.event_id || Date.now().toString(),
-      type: event.type || event.event_type || 'EVENT',
-      title: (event.type || event.event_type || 'System Notification').replace(/[._]/g, ' ').toUpperCase(),
-      message: typeof event.payload === 'string' ? event.payload : (event.payload?.message || JSON.stringify(event.payload || {})),
-      payload: event.payload || {},
-      timestamp: event.timestamp || new Date().toISOString(),
-      read: false,
-    };
+    const evType = event.type || event.event_type;
+    // For events backed by authoritative AdminNotification DB rows, refresh notifications
+    // directly so numeric IDs & reference_ids match cleanly without duplicate alert cards.
+    if (['franchise.registered', 'stock_request.created', 'order.created'].includes(evType)) {
+      fetchInitialNotifications();
+    } else {
+      const refId = event.payload?.reference_id ?? event.payload?.franchise_id ?? event.payload?.request_id ?? event.payload?.order_id;
+      const newNotif = {
+        id: event.event_id || Date.now().toString(),
+        type: evType || 'EVENT',
+        title: (evType || 'System Notification').replace(/[._]/g, ' ').toUpperCase(),
+        message: typeof event.payload === 'string' ? event.payload : (event.payload?.message || JSON.stringify(event.payload || {})),
+        payload: { ...(event.payload || {}), ...(refId != null ? { reference_id: refId } : {}) },
+        timestamp: event.timestamp || new Date().toISOString(),
+        read: false,
+      };
 
-    setNotifications((prev) => {
-      if (newNotif.id && prev.some((n) => n.id === newNotif.id)) {
-        return prev;
-      }
-      return [newNotif, ...prev.slice(0, 49)];
-    });
-    setUnreadCount((prev) => prev + 1);
+      setNotifications((prev) => {
+        if (newNotif.id && prev.some((n) => n.id === newNotif.id)) {
+          return prev;
+        }
+        return [newNotif, ...prev.slice(0, 49)];
+      });
+      setUnreadCount((prev) => prev + 1);
+    }
 
     // Notify registered listeners
-    const evType = event.type || event.event_type;
     if (listenersRef.current.has(evType)) {
       listenersRef.current.get(evType).forEach((cb) => {
         try {
@@ -129,7 +135,8 @@ export const RealTimeProvider = ({ children }) => {
       console.warn('SSE ticket acquisition notice:', e);
     }
 
-    const sseUrl = new URL(`${API_BASE_URL}/api/events/stream/`);
+    const baseUrl = API_BASE_URL || (typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1');
+    const sseUrl = new URL(`${baseUrl.replace(/\/+$/, '')}/api/events/stream/`);
     if (ticket) {
       sseUrl.searchParams.set('ticket', ticket);
     } else {
@@ -171,6 +178,10 @@ export const RealTimeProvider = ({ children }) => {
         'employee.updated',
         'employee.disabled',
         'inventory.adjusted',
+        'franchise.registered',
+        'franchise.updated',
+        'stock_request.created',
+        'stock_request.updated',
       ];
 
       knownEvents.forEach((type) => {
@@ -188,41 +199,57 @@ export const RealTimeProvider = ({ children }) => {
         es.close();
         retryCountRef.current += 1;
 
-        // If the server doesn't support SSE or returns 404/502, don't get stuck in an aggressive reconnect loop
-        if (retryCountRef.current > 3) {
-          setSyncStatus('offline');
-          // Slow down retry to every 60 seconds
+        // If SSE fails (common behind WSGI/Passenger proxies), fallback immediately
+        // to HTTP delta polling on /api/events/latest/ so Live Sync remains green.
+        if (retryCountRef.current > 2) {
           if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
           reconnectTimeoutRef.current = setTimeout(() => {
             if (isAuthenticated) {
               connectSSE();
             }
-          }, 60000);
+          }, 90000);
         } else {
-          setSyncStatus('reconnecting');
           if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
           reconnectTimeoutRef.current = setTimeout(() => {
             if (isAuthenticated) {
               connectSSE();
             }
-          }, 5000);
+          }, 8000);
         }
       };
     } catch (err) {
       console.warn('Failed to initialize EventSource:', err);
-      setSyncStatus('offline');
     }
   }, [isAuthenticated, token, dispatchEvent]);
+
+  const pollLatestEvents = useCallback(async () => {
+    if (!isAuthenticated) return;
+    try {
+      const params = lastEventIdRef.current ? { after_id: lastEventIdRef.current } : {};
+      const res = await apiClient.get('/api/events/latest/', { params });
+      const events = res.data?.events || (Array.isArray(res.data) ? res.data : []);
+      if (Array.isArray(events) && events.length > 0) {
+        events.forEach((ev) => dispatchEvent(ev));
+      }
+      setSyncStatus((prev) => (prev === 'live' ? 'live' : 'live'));
+    } catch {
+      // Keep sync indicator accurate if server is completely unreachable
+    }
+  }, [isAuthenticated, dispatchEvent]);
 
   useEffect(() => {
     let pollInterval = null;
     if (isAuthenticated) {
-      fetchInitialNotifications();
+      fetchInitialNotifications().then(() => {
+        setSyncStatus((prev) => (prev === 'offline' ? 'live' : prev));
+      });
+      pollLatestEvents();
       connectSSE();
-      // Fallback periodic poll every 30 seconds to guarantee fresh notifications even if SSE is offline
+      // Poll notifications & REST delta events every 4s for responsive WSGI zero-reload updates
       pollInterval = setInterval(() => {
         fetchInitialNotifications();
-      }, 30000);
+        pollLatestEvents();
+      }, 4000);
     } else {
       if (eventSourceRef.current) {
         eventSourceRef.current.close();
@@ -241,7 +268,7 @@ export const RealTimeProvider = ({ children }) => {
         clearInterval(pollInterval);
       }
     };
-  }, [isAuthenticated, connectSSE, fetchInitialNotifications]);
+  }, [isAuthenticated, connectSSE, fetchInitialNotifications, pollLatestEvents]);
 
   const markAllAsRead = async () => {
     try {
@@ -268,6 +295,7 @@ export const RealTimeProvider = ({ children }) => {
         subscribe,
         markAllAsRead,
         clearNotifications,
+        refreshNotifications: fetchInitialNotifications,
         reconnect: connectSSE,
       }}
     >

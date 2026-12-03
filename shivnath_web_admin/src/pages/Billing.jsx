@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Receipt,
   Search,
@@ -13,19 +14,26 @@ import {
   Truck,
   Users,
   ChevronRight,
-  Printer
+  Printer,
+  Plus,
+  Box,
 } from 'lucide-react';
 import StatusBadge from '../components/common/StatusBadge';
 import Modal from '../components/common/Modal';
 import apiClient, { API_BASE_URL } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useRealTime } from '../context/RealTimeContext';
+import { buildAuthenticatedUrl } from '../utils/authUrl';
+import { fetchActiveGstConfig } from '../utils/gstConfig';
+import FranchiseAccountsLedgerTab from '../components/billing/FranchiseAccountsLedgerTab';
 
 export default function Billing() {
+  const navigate = useNavigate();
   const { hasPermission } = useAuth();
   const { subscribe } = useRealTime();
 
-  const [activeTab, setActiveTab] = useState('invoices'); // invoices | pending | outstanding | delivery
+  const [activeTab, setActiveTab] = useState('invoices'); // invoices | pending | outstanding | franchise_accounts | delivery
+  const [defaultGstRate, setDefaultGstRate] = useState('18');
   const [invoices, setInvoices] = useState([]);
   const [pendingPayments, setPendingPayments] = useState([]);
   const [outstandingData, setOutstandingData] = useState([]);
@@ -33,6 +41,22 @@ export default function Billing() {
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+
+  // Create GST Invoice Modal
+  const [createInvoiceOpen, setCreateInvoiceOpen] = useState(false);
+  const [newInvForm, setNewInvForm] = useState({
+    billed_to_name: '',
+    order_number: '',
+    invoice_type: 'DEALER_PURCHASE_INVOICE',
+    subtotal: '',
+    gst_percent: '18',
+    credit_days: '15',
+    billed_to_gstin: '',
+    place_of_supply: '',
+    notes: '',
+  });
+  const [creatingInv, setCreatingInv] = useState(false);
+  const [createInvError, setCreateInvError] = useState('');
 
   // Record payment modal
   const [recordModalOpen, setRecordModalOpen] = useState(false);
@@ -93,6 +117,10 @@ export default function Billing() {
   };
 
   const loadCurrentTabData = () => {
+    fetchActiveGstConfig(true).then((cfg) => {
+      const rateStr = String(cfg?.effective_gst_rate ?? cfg?.default_gst_rate ?? 0);
+      setDefaultGstRate(rateStr);
+    });
     if (activeTab === 'invoices') fetchInvoices();
     else if (activeTab === 'pending') fetchPendingPayments();
     else if (activeTab === 'outstanding') fetchOutstanding();
@@ -170,13 +198,42 @@ export default function Billing() {
   };
 
   const handleDownloadReceipt = (invoiceId) => {
-    const token = localStorage.getItem('ww_access_token');
-    window.open(`${API_BASE_URL}/api/billing/invoices/${invoiceId}/thermal/?token=${token}`, '_blank');
+    window.open(buildAuthenticatedUrl(`/api/billing/invoices/${invoiceId}/thermal/`), '_blank');
   };
 
   const handleDownloadPdf = (invoiceId) => {
-    const token = localStorage.getItem('ww_access_token');
-    window.open(`${API_BASE_URL}/api/billing/invoices/${invoiceId}/download/?token=${token}`, '_blank');
+    window.open(buildAuthenticatedUrl(`/api/billing/invoices/${invoiceId}/download/`), '_blank');
+  };
+
+  const handleCreateInvoice = async (e) => {
+    e.preventDefault();
+    setCreatingInv(true);
+    setCreateInvError('');
+    try {
+      await apiClient.post('/api/billing/invoices/', {
+        ...newInvForm,
+        subtotal: parseFloat(newInvForm.subtotal || 0),
+        gst_percent: newInvForm.gst_percent !== '' ? parseFloat(newInvForm.gst_percent) : parseFloat(defaultGstRate || 0),
+        credit_days: parseInt(newInvForm.credit_days || 0, 10),
+      });
+      setCreateInvoiceOpen(false);
+      setNewInvForm({
+        billed_to_name: '',
+        order_number: '',
+        invoice_type: 'DEALER_PURCHASE_INVOICE',
+        subtotal: '',
+        gst_percent: defaultGstRate,
+        credit_days: '15',
+        billed_to_gstin: '',
+        place_of_supply: '',
+        notes: '',
+      });
+      fetchInvoices();
+    } catch (err) {
+      setCreateInvError(err.response?.data?.message || err.message || 'Failed to create invoice');
+    } finally {
+      setCreatingInv(false);
+    }
   };
 
   // Summaries
@@ -219,13 +276,35 @@ export default function Billing() {
           </p>
         </div>
 
-        <button
-          onClick={loadCurrentTabData}
-          className="inline-flex items-center space-x-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
-        >
-          <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin text-sky-600' : 'text-slate-500'}`} />
-          <span>Refresh</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => navigate('/moq-delivery')}
+            className="inline-flex items-center space-x-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            <Box className="h-3.5 w-3.5 text-indigo-600" />
+            <span>Delivery Pricing & MOQ</span>
+          </button>
+          <button
+            onClick={loadCurrentTabData}
+            className="inline-flex items-center space-x-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 cursor-pointer"
+          >
+            <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin text-sky-600' : 'text-slate-500'}`} />
+            <span>Refresh</span>
+          </button>
+          {hasPermission('billing', 'create') && (
+            <button
+              onClick={() => {
+                setCreateInvError('');
+                setNewInvForm((prev) => ({ ...prev, gst_percent: defaultGstRate }));
+                setCreateInvoiceOpen(true);
+              }}
+              className="inline-flex items-center space-x-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-sky-700 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              <span>New Invoice</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Metrics Row */}
@@ -285,6 +364,16 @@ export default function Billing() {
         </button>
 
         <button
+          onClick={() => setActiveTab('franchise_accounts')}
+          className={`flex items-center space-x-2 border-b-2 py-3 px-4 text-xs font-semibold transition-colors ${
+            activeTab === 'franchise_accounts' ? 'border-sky-600 text-sky-600' : 'border-transparent text-slate-500 hover:text-slate-700'
+          }`}
+        >
+          <CreditCard className="h-4 w-4" />
+          <span>Franchise Accounts & Ledger</span>
+        </button>
+
+        <button
           onClick={() => setActiveTab('delivery')}
           className={`flex items-center space-x-2 border-b-2 py-3 px-4 text-xs font-semibold transition-colors ${
             activeTab === 'delivery' ? 'border-sky-600 text-sky-600' : 'border-transparent text-slate-500 hover:text-slate-700'
@@ -296,6 +385,9 @@ export default function Billing() {
       </div>
 
       {/* TAB 1: INVOICES */}
+      {activeTab === 'franchise_accounts' && (
+        <FranchiseAccountsLedgerTab />
+      )}
       {activeTab === 'invoices' && (
         <div className="space-y-4">
           {/* Search & Filter Toolbar */}
@@ -742,6 +834,65 @@ export default function Billing() {
                 }`}
               >
                 {isSubmitting ? 'Processing...' : txnActionType === 'verify' ? 'Confirm Approval' : 'Confirm Rejection'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {/* Create GST Invoice Modal */}
+      {createInvoiceOpen && (
+        <Modal
+          isOpen={true}
+          onClose={() => setCreateInvoiceOpen(false)}
+          title="Create GST Invoice"
+          maxWidth="max-w-lg"
+        >
+          <form onSubmit={handleCreateInvoice} className="space-y-3 text-xs">
+            {createInvError && (
+              <div className="rounded-lg bg-rose-50 border border-rose-200 p-2.5 text-rose-700">{createInvError}</div>
+            )}
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Franchise / Billed Party Name *</label>
+              <input required value={newInvForm.billed_to_name} onChange={(e) => setNewInvForm({ ...newInvForm, billed_to_name: e.target.value })} placeholder="e.g. Raipur Water Depot" className="w-full rounded-lg border border-slate-200 px-3 py-2" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Linked Order Code (Optional)</label>
+                <input value={newInvForm.order_number} onChange={(e) => setNewInvForm({ ...newInvForm, order_number: e.target.value })} placeholder="ORD-102" className="w-full rounded-lg border border-slate-200 px-3 py-2" />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Invoice Category</label>
+                <select value={newInvForm.invoice_type} onChange={(e) => setNewInvForm({ ...newInvForm, invoice_type: e.target.value })} className="w-full rounded-lg border border-slate-200 px-3 py-2 bg-white">
+                  <option value="DEALER_PURCHASE_INVOICE">Franchise Wholesale</option>
+                  <option value="DIRECT_COMPANY_SALE_INVOICE">Direct Company Sale</option>
+                  <option value="CUSTOMER_SALE_INVOICE">Customer Sale</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Subtotal (₹) *</label>
+                <input required type="number" step="0.01" min="1" value={newInvForm.subtotal} onChange={(e) => setNewInvForm({ ...newInvForm, subtotal: e.target.value })} className="w-full rounded-lg border border-slate-200 px-3 py-2" />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">GST %</label>
+                <input type="number" step="0.01" value={newInvForm.gst_percent} onChange={(e) => setNewInvForm({ ...newInvForm, gst_percent: e.target.value })} className="w-full rounded-lg border border-slate-200 px-3 py-2" />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Credit Period (Days)</label>
+                <input type="number" min="0" value={newInvForm.credit_days} onChange={(e) => setNewInvForm({ ...newInvForm, credit_days: e.target.value })} className="w-full rounded-lg border border-slate-200 px-3 py-2" />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Buyer GSTIN (Optional)</label>
+                <input value={newInvForm.billed_to_gstin} onChange={(e) => setNewInvForm({ ...newInvForm, billed_to_gstin: e.target.value })} className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono" />
+              </div>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Invoice Notes</label>
+              <textarea rows={2} value={newInvForm.notes} onChange={(e) => setNewInvForm({ ...newInvForm, notes: e.target.value })} className="w-full rounded-lg border border-slate-200 px-3 py-2" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setCreateInvoiceOpen(false)} className="rounded-lg border border-slate-200 px-4 py-2 font-semibold text-slate-600">Cancel</button>
+              <button type="submit" disabled={creatingInv} className="rounded-lg bg-sky-600 px-5 py-2 font-bold text-white hover:bg-sky-700 disabled:opacity-50">
+                {creatingInv ? 'Creating...' : 'Create Invoice'}
               </button>
             </div>
           </form>

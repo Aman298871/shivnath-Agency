@@ -508,7 +508,7 @@ class InventoryService {
   }
 
   /// Fulfill single dealer stock request atomically
-  Future<Map<String, dynamic>> fulfillSingleStockRequest(int id, {bool autoReceive = true}) async {
+  Future<Map<String, dynamic>> fulfillSingleStockRequest(int id, {bool autoReceive = false}) async {
     try {
       final uri = Uri.parse('$baseUrl/api/inventory/dealer-stock-requests/$id/fulfill/');
       final response = await ApiClient.post(
@@ -521,7 +521,7 @@ class InventoryService {
         final data = decoded['data'] as Map<String, dynamic>;
         return {
           'success': true,
-          'message': data['message'] ?? 'Request fulfilled and completed successfully.',
+          'message': data['message'] ?? 'Request fulfilled successfully.',
           'data': data,
         };
       }
@@ -532,7 +532,7 @@ class InventoryService {
   }
 
   /// Fulfill all pending dealer stock requests atomically
-  Future<Map<String, dynamic>> fulfillAllStockRequests({bool autoReceive = true}) async {
+  Future<Map<String, dynamic>> fulfillAllStockRequests({bool autoReceive = false}) async {
     try {
       final uri = Uri.parse('$baseUrl/api/inventory/dealer-stock-requests/fulfill-all/');
       final response = await ApiClient.post(
@@ -1239,6 +1239,68 @@ class InventoryService {
           '${date.year}';
     } catch (_) {
       return value.toString();
+    }
+  }
+
+  Future<Map<String, dynamic>> updateBatchCustomPricing(
+    int batchId,
+    Map<String, dynamic> payload,
+  ) async {
+    try {
+      final uri = Uri.parse('$baseUrl/api/inventory/production-batches/$batchId/custom-pricing/');
+      final response = await ApiClient.patch(
+        uri,
+        headers: await _headers(),
+        body: jsonEncode(payload),
+      );
+      return _decodeResponse(response);
+    } catch (e) {
+      return {'success': false, 'message': 'Network error: $e'};
+    }
+  }
+
+  Future<Map<String, dynamic>> updateDealerStockRequestStatus(
+    int requestId,
+    String newStatus, {
+    String notes = '',
+  }) async {
+    try {
+      final uri = Uri.parse('$baseUrl/api/inventory/dealer-stock-requests/$requestId/status/');
+      final response = await ApiClient.patch(
+        uri,
+        headers: await _headers(),
+        body: jsonEncode({'status': newStatus, 'notes': notes}),
+      );
+      return _decodeResponse(response);
+    } catch (e) {
+      return {'success': false, 'message': 'Network error: $e'};
+    }
+  }
+
+  Future<Map<String, dynamic>> getFranchiseAccountDetail(int dealerId) async {
+    try {
+      final uri = Uri.parse('$baseUrl/api/billing/franchise-accounts/$dealerId/');
+      final response = await ApiClient.get(uri, headers: await _headers());
+      return _decodeResponse(response);
+    } catch (e) {
+      return {'success': false, 'message': 'Network error: $e'};
+    }
+  }
+
+  Future<Map<String, dynamic>> recordFranchisePayment(
+    int dealerId,
+    Map<String, dynamic> payload,
+  ) async {
+    try {
+      final uri = Uri.parse('$baseUrl/api/billing/franchise-accounts/$dealerId/payments/');
+      final response = await ApiClient.post(
+        uri,
+        headers: await _headers(),
+        body: jsonEncode(payload),
+      );
+      return _decodeResponse(response);
+    } catch (e) {
+      return {'success': false, 'message': 'Network error: $e'};
     }
   }
 }

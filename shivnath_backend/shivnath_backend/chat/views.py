@@ -241,9 +241,11 @@ class QuotationListCreateView(APIView):
             return Response({"success": False, "errors": serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
         quotation = serializer.save()
+        quotation.recalculate_with_gst(force=True)
         quotation.status_history.append({
             "action": "created",
             "status": quotation.status,
+            "gst_rate": float(quotation.gst_rate or 0),
             "timestamp": timezone.now().isoformat(),
             "user": request.user.username,
         })
@@ -349,13 +351,17 @@ class QuotationDetailView(APIView):
             return Response({"success": False, "errors": serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
 
         updated = serializer.save()
+        if old_status == 'draft':
+            updated.recalculate_with_gst(force=True)
         if old_status != updated.status:
+            if updated.status == 'published' and not updated.published_at:
+                updated.published_at = timezone.now()
             updated.status_history.append({
                 "action": f"status_changed_to_{updated.status}",
                 "timestamp": timezone.now().isoformat(),
                 "user": request.user.username,
             })
-            updated.save(update_fields=['status_history'])
+            updated.save(update_fields=['status_history', 'published_at'])
 
             if updated.status == 'published' and updated.franchise:
                 try:
@@ -390,6 +396,75 @@ class QuotationDetailView(APIView):
             "success": True,
             "message": f"Quotation '{title}' deleted successfully.",
         }, status=status.HTTP_200_OK)
+
+
+class QuotationReviseView(APIView):
+    """
+    POST /api/chat/quotations/<pk>/revise/
+    Creates a new revision (V2, V3...) of an existing quotation, recalculating tax
+    with the currently active centralized GST configuration while keeping the original
+    quotation's historical GST snapshot 100% immutable.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        role = get_user_role(request.user)
+        if role != 'admin':
+            return Response({
+                "success": False,
+                "message": "Permission Denied: Only Administrators can create quotation revisions.",
+            }, status=status.HTTP_403_FORBIDDEN)
+
+        parent = get_object_or_404(Quotation.objects.select_related('product', 'franchise'), pk=pk)
+        next_ver = int(getattr(parent, 'version', 1) or 1) + 1
+        base_num = (parent.quotation_number or f"QT-{parent.id:04d}").split('-V')[0]
+        new_num = f"{base_num}-V{next_ver}"
+        while Quotation.objects.filter(quotation_number=new_num).exists():
+            next_ver += 1
+            new_num = f"{base_num}-V{next_ver}"
+
+        new_status = request.data.get('status') or 'draft'
+        if new_status not in ['draft', 'published']:
+            new_status = 'draft'
+
+        revised = Quotation.objects.create(
+            quotation_number=new_num,
+            title=request.data.get('title') or parent.title,
+            status=new_status,
+            franchise=parent.franchise,
+            quotation_type=parent.quotation_type,
+            product=parent.product,
+            quantity_tier=request.data.get('quantity_tier') or parent.quantity_tier,
+            unit_price=request.data.get('unit_price') if request.data.get('unit_price') is not None else parent.unit_price,
+            total_price=request.data.get('total_price') if request.data.get('total_price') is not None else parent.total_price,
+            discount_percent=request.data.get('discount_percent') if request.data.get('discount_percent') is not None else parent.discount_percent,
+            additional_charges=request.data.get('additional_charges') if request.data.get('additional_charges') is not None else parent.additional_charges,
+            items_json=request.data.get('items_json') if isinstance(request.data.get('items_json'), list) else parent.items_json,
+            place_of_supply=request.data.get('place_of_supply') or parent.place_of_supply,
+            gst_state_name=request.data.get('gst_state_name') or parent.gst_state_name,
+            applicable_terms=request.data.get('applicable_terms') or parent.applicable_terms,
+            notes=request.data.get('notes') or parent.notes,
+            validity=request.data.get('validity') or parent.validity,
+            valid_until=parent.valid_until,
+            published_at=timezone.now() if new_status == 'published' else None,
+            target_audience=parent.target_audience,
+            version=next_ver,
+            parent_quotation=parent,
+            status_history=[{
+                "action": "revised_from_parent",
+                "parent_id": parent.id,
+                "parent_number": parent.quotation_number,
+                "previous_gst_rate": float(parent.gst_rate or 0),
+                "timestamp": timezone.now().isoformat(),
+                "user": request.user.username,
+            }],
+        )
+        revised.recalculate_with_gst(force=True)
+        return Response({
+            "success": True,
+            "message": f"Quotation revised to {revised.quotation_number} using active GST {revised.gst_rate}%.",
+            "quotation": QuotationSerializer(revised, context={'request': request}).data,
+        }, status=status.HTTP_201_CREATED)
 
 
 class FranchiseQuotationActionView(APIView):
@@ -640,13 +715,15 @@ class QuotationPDFDownloadView(APIView):
                     "message": "Access Denied: You cannot download quotations assigned to another franchise.",
                 }, status=status.HTTP_403_FORBIDDEN)
 
-        # 1. If custom uploaded PDF file exists on disk, serve it directly
-        if quotation.pdf_file and hasattr(quotation.pdf_file, 'path') and os.path.exists(quotation.pdf_file.path):
+        # 1. If custom uploaded PDF file exists on disk (and caller didn't request official system PDF), serve it
+        force_official = str(request.query_params.get('official', '')).lower() in ['1', 'true', 'yes']
+        if not force_official and quotation.pdf_file and hasattr(quotation.pdf_file, 'path') and os.path.exists(quotation.pdf_file.path):
             try:
                 file_handle = open(quotation.pdf_file.path, 'rb')
                 response = FileResponse(file_handle, content_type='application/pdf')
                 filename = os.path.basename(quotation.pdf_file.name)
-                response['Content-Disposition'] = f'inline; filename="{filename}"'
+                disp = 'attachment' if str(request.query_params.get('download', '')).lower() in ['1', 'true'] else 'inline'
+                response['Content-Disposition'] = f'{disp}; filename="{filename}"'
                 response['Access-Control-Expose-Headers'] = 'Content-Disposition'
                 return response
             except Exception:
@@ -657,8 +734,9 @@ class QuotationPDFDownloadView(APIView):
             from chat.quotation_pdf_services import generate_pure_quotation_pdf
             pdf_bytes = generate_pure_quotation_pdf(quotation)
             safe_num = (quotation.quotation_number or f"Q-FRN-2026-{quotation.id:04d}").replace('/', '_')
+            disp = 'attachment' if str(request.query_params.get('download', '')).lower() in ['1', 'true'] else 'inline'
             response = HttpResponse(pdf_bytes, content_type='application/pdf')
-            response['Content-Disposition'] = f'inline; filename="{safe_num}.pdf"'
+            response['Content-Disposition'] = f'{disp}; filename="{safe_num}.pdf"'
             response['Access-Control-Expose-Headers'] = 'Content-Disposition'
             return response
         except Exception as e:

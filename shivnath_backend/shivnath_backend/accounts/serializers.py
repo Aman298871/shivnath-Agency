@@ -587,6 +587,29 @@ class FranchiseRegisterSerializer(serializers.Serializer):
             uploaded_by=user
         )
 
+        # Save any additional optional KYC documents submitted during registration
+        request = self.context.get('request') if hasattr(self, 'context') else None
+        if request and getattr(request, 'FILES', None):
+            extra_doc_map = [
+                ('gst_file', 'GST', gst_number),
+                ('pan_file', 'PAN', pan_number),
+                ('aadhaar_file', 'AADHAAR', aadhaar_number),
+                ('trade_license_file', 'TRADE_LICENSE', ''),
+                ('agreement_file', 'AGREEMENT', ''),
+                ('other_file', 'OTHER', ''),
+            ]
+            for file_key, dtype, dnum in extra_doc_map:
+                extra_f = request.FILES.get(file_key)
+                if extra_f:
+                    DealerDocument.objects.create(
+                        dealer=franchise_profile,
+                        document_type=dtype,
+                        document_number=dnum or '',
+                        document_file=extra_f,
+                        verification_status='PENDING',
+                        uploaded_by=user,
+                    )
+
         # Run Authoritative FSSAI Initial Evaluation
         from .fssai_services import evaluate_fssai_submission
         evaluate_fssai_submission(franchise_profile)
@@ -1503,4 +1526,4 @@ class FranchiseNotificationSerializer(serializers.ModelSerializer):
             'reference_id',
             'is_read',
             'created_at',
-        ]
+        ]

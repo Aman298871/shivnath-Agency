@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Search,
   Filter,
@@ -25,10 +26,13 @@ import Modal from '../components/common/Modal';
 import apiClient, { API_BASE_URL } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useRealTime } from '../context/RealTimeContext';
+import { buildAuthenticatedUrl } from '../utils/authUrl';
 
 export default function Orders() {
   const { hasPermission } = useAuth();
   const { subscribe } = useRealTime();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const handledOrderDeepLinkRef = useRef('');
 
   const [orders, setOrders] = useState([]);
   const [franchises, setFranchises] = useState([]);
@@ -141,6 +145,28 @@ export default function Orders() {
       clearInterval(pollInterval);
     };
   }, [fetchOrders, subscribe]);
+
+  // Open target order directly when routed via notification (?orderId=<id>)
+  useEffect(() => {
+    const ordId = searchParams.get('orderId');
+    if (!ordId || handledOrderDeepLinkRef.current === ordId) return;
+    const found = orders.find((o) => String(o.id) === String(ordId));
+    if (found) {
+      handledOrderDeepLinkRef.current = ordId;
+      setSelectedOrder(found);
+      const next = new URLSearchParams(searchParams);
+      next.delete('orderId');
+      setSearchParams(next, { replace: true });
+    } else if (!isLoading) {
+      handledOrderDeepLinkRef.current = ordId;
+      apiClient.get(`/api/orders/${ordId}/`).then((res) => {
+        if (res.data?.order || res.data?.id) setSelectedOrder(res.data?.order || res.data);
+      }).catch(() => {});
+      const next = new URLSearchParams(searchParams);
+      next.delete('orderId');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, orders, isLoading, setSearchParams]);
 
   const handleUpdateStatus = async (newStatus, extraParams = {}) => {
     if (!selectedOrder) return;
@@ -329,8 +355,8 @@ export default function Orders() {
   };
 
   const handleViewThermalReceipt = (orderId) => {
-    const token = localStorage.getItem('ww_access_token');
-    window.open(`${API_BASE_URL}/api/billing/orders/${orderId}/invoice/download/?token=${token}`, '_blank');
+    const url = buildAuthenticatedUrl(`/api/billing/orders/${orderId}/invoice/download/`);
+    if (url) window.open(url, '_blank');
   };
 
   const filteredOrders = (Array.isArray(orders) ? orders : []).filter((o) => {

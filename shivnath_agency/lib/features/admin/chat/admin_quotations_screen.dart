@@ -1,10 +1,13 @@
+import 'dart:convert';
 import 'dart:io' as io;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/services/chat_service.dart';
+import '../../../core/services/session_service.dart';
 import '../../../core/repositories/product_repository.dart';
 import '../../../core/repositories/franchise_repository.dart';
 import '../../../models/product_model.dart';
@@ -691,7 +694,10 @@ class _AdminQuotationsScreenState extends State<AdminQuotationsScreen> {
                             ),
                           ),
                           const SizedBox(height: 8),
-                          Row(
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               OutlinedButton.icon(
                                 icon: const Icon(Icons.refresh, size: 16),
@@ -701,7 +707,6 @@ class _AdminQuotationsScreenState extends State<AdminQuotationsScreen> {
                                 ),
                                 onPressed: () => pickPdfFile(setDlgState),
                               ),
-                              const SizedBox(width: 8),
                               TextButton.icon(
                                 icon: const Icon(
                                   Icons.close,
@@ -794,7 +799,10 @@ class _AdminQuotationsScreenState extends State<AdminQuotationsScreen> {
                             ],
                           ),
                         ] else ...[
-                          Row(
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               ElevatedButton.icon(
                                 style: ElevatedButton.styleFrom(
@@ -808,8 +816,7 @@ class _AdminQuotationsScreenState extends State<AdminQuotationsScreen> {
                                 ),
                                 onPressed: () => pickPdfFile(setDlgState),
                               ),
-                              if (removeExistingPdf) ...[
-                                const SizedBox(width: 8),
+                              if (removeExistingPdf)
                                 const Text(
                                   '(Marked for removal)',
                                   style: TextStyle(
@@ -817,7 +824,6 @@ class _AdminQuotationsScreenState extends State<AdminQuotationsScreen> {
                                     color: Colors.red,
                                   ),
                                 ),
-                              ],
                             ],
                           ),
                         ],
@@ -949,8 +955,10 @@ class _AdminQuotationsScreenState extends State<AdminQuotationsScreen> {
     );
   }
 
-  void _downloadPdf(int id) async {
-    final pdfUrl = '${AppConstants.apiBaseUrl}/api/chat/quotations/$id/pdf/';
+  Future<void> _downloadPdf(int id) async {
+    final token = await SessionService().getAccessToken();
+    final pdfUrl =
+        '${AppConstants.apiBaseUrl}/api/chat/quotations/$id/pdf/?official=1&download=1${token != null && token.isNotEmpty ? '&token=$token' : ''}';
     try {
       final uri = Uri.parse(pdfUrl);
       if (await canLaunchUrl(uri)) {
@@ -967,6 +975,36 @@ class _AdminQuotationsScreenState extends State<AdminQuotationsScreen> {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Error launching PDF: $e')));
+      }
+    }
+  }
+
+  Future<void> _reviseQuotation(int id) async {
+    try {
+      final token = await SessionService().getAccessToken();
+      final res = await http.post(
+        Uri.parse('${AppConstants.apiBaseUrl}/api/chat/quotations/$id/revise/'),
+        headers: {
+          'Content-Type': 'application/json',
+          if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({'status': 'draft'}),
+      ).timeout(const Duration(seconds: 10));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Created new revision with active centralized GST.')),
+          );
+          _loadData();
+        }
+      } else {
+        throw Exception(res.body);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to revise quotation: $e')),
+        );
       }
     }
   }
@@ -1400,9 +1438,24 @@ class _AdminQuotationsScreenState extends State<AdminQuotationsScreen> {
                               ),
 
                               const SizedBox(height: 8),
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.end,
+                              Wrap(
+                                alignment: WrapAlignment.end,
+                                spacing: 6,
+                                runSpacing: 4,
                                 children: [
+                                  if ((q['status']?.toString().toLowerCase() ?? '') != 'draft')
+                                    TextButton.icon(
+                                      icon: const Icon(
+                                        Icons.refresh_rounded,
+                                        color: Color(0xFF4F46E5),
+                                        size: 17,
+                                      ),
+                                      label: const Text(
+                                        'Revise GST',
+                                        style: TextStyle(color: Color(0xFF4F46E5)),
+                                      ),
+                                      onPressed: () => _reviseQuotation(qId),
+                                    ),
                                   TextButton.icon(
                                     icon: const Icon(
                                       Icons.edit_outlined,
@@ -1412,7 +1465,6 @@ class _AdminQuotationsScreenState extends State<AdminQuotationsScreen> {
                                     onPressed: () =>
                                         _showAddEditQuotationDialog(q),
                                   ),
-                                  const SizedBox(width: 8),
                                   TextButton.icon(
                                     icon: const Icon(
                                       Icons.delete_outline,

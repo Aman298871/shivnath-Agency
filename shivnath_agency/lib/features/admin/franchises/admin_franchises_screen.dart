@@ -6,6 +6,7 @@ import '../../../core/widgets/app_toast.dart';
 import '../../../core/repositories/franchise_repository.dart';
 import '../../../core/widgets/document_preview_dialog.dart';
 import 'admin_franchise_detail_screen.dart';
+import 'admin_fssai_review_screen.dart';
 
 class AdminFranchisesScreen extends StatefulWidget {
   const AdminFranchisesScreen({super.key});
@@ -242,7 +243,18 @@ class _AdminFranchisesScreenState extends State<AdminFranchisesScreen> {
             ],
           ),
         ),
-        if (desktop)
+        OutlinedButton.icon(
+          onPressed: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const AdminFssaiReviewScreen()),
+            );
+          },
+          icon: const Icon(Icons.verified_user_rounded, size: 18),
+          label: const Text('FSSAI Review'),
+        ),
+        if (desktop) ...[
+          const SizedBox(width: 10),
           SizedBox(
             width: 180,
             height: 44,
@@ -258,6 +270,7 @@ class _AdminFranchisesScreenState extends State<AdminFranchisesScreen> {
               label: const Text('Add Franchise', maxLines: 1, softWrap: false),
             ),
           ),
+        ],
       ],
     );
   }
@@ -1631,11 +1644,13 @@ class _AdminFranchisesScreenState extends State<AdminFranchisesScreen> {
           content: ConstrainedBox(
             constraints: BoxConstraints(
               maxWidth: MediaQuery.of(dialogContext).size.width * 0.9,
+              maxHeight: MediaQuery.of(dialogContext).size.height * 0.72,
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                 _detailRow('Phone', item['phone']),
                 _detailRow('Email', item['email']),
                 _detailRow('City', item['city']),
@@ -1691,6 +1706,7 @@ class _AdminFranchisesScreenState extends State<AdminFranchisesScreen> {
               ],
             ),
           ),
+        ),
           actions: [
             TextButton(
               onPressed: () {

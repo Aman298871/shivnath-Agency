@@ -4,17 +4,26 @@ from django.utils import timezone
 import datetime
 from decimal import Decimal
 from django.http import HttpResponse
-from rest_framework import generics, status, views, permissions
+from rest_framework import generics, status, views, permissions, renderers
 from rest_framework.response import Response
 from django.shortcuts import get_object_or_404
 from accounts.permissions import IsAdminRole, DenyStockManager
 
-from billing.models import CompanyBillingProfile, DealerCreditProfile, Invoice, PaymentTransaction
+from billing.models import (
+    CompanyBillingProfile,
+    DealerCreditProfile,
+    Invoice,
+    PaymentTransaction,
+    GSTConfigurationAuditLog,
+    FranchiseLedgerEntry,
+    FranchiseCreditLimitAudit,
+)
 from billing.serializers import (
     CompanyBillingProfileSerializer,
     DealerCreditProfileSerializer,
     InvoiceSerializer,
     PaymentTransactionSerializer,
+    GSTConfigurationAuditLogSerializer,
 )
 from billing.services import (
     record_payment_transaction,
@@ -26,7 +35,11 @@ from billing.services import (
     get_dealer_account_statement,
     get_dealer_stock_payment_reconciliation,
 )
-from billing.tax_calculator import calculate_order_tax_and_totals
+from billing.tax_calculator import (
+    calculate_order_tax_and_totals,
+    get_active_gst_config,
+    resolve_is_intra_state,
+)
 
 
 
@@ -87,6 +100,196 @@ class InvoiceListAPIView(generics.ListAPIView):
             qs = qs.filter(status=status_param)
 
         return qs
+
+    def post(self, request, *args, **kwargs):
+        user = request.user
+        role = getattr(getattr(user, 'profile', None), 'role', '')
+        if not (user.is_superuser or user.is_staff or role in ['admin', 'super_admin']):
+            return Response(
+                {'success': False, 'message': 'Only administrators can create manual invoices.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if not (user.is_superuser or role == 'super_admin'):
+            from accounts.permissions import check_granular_permission
+            if not check_granular_permission(user, 'billing', 'create'):
+                return Response(
+                    {'success': False, 'message': "Permission Denied: Missing 'billing:create' privilege."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+        billed_to_name = str(
+            request.data.get('billed_to_name')
+            or request.data.get('franchise_name')
+            or request.data.get('customer_name')
+            or ''
+        ).strip()
+        if not billed_to_name:
+            return Response(
+                {'success': False, 'message': 'Billed entity (franchise or customer name) is required.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            subtotal = Decimal(str(request.data.get('subtotal', 0)))
+        except Exception:
+            subtotal = Decimal('0.00')
+        if subtotal <= Decimal('0.00'):
+            return Response(
+                {'success': False, 'message': 'Subtotal must be greater than zero.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        gst_cfg = get_active_gst_config()
+        billing_profile = gst_cfg['profile']
+        raw_gst = request.data.get('gst_percent') if request.data.get('gst_percent') is not None else request.data.get('tax_rate')
+        if raw_gst is not None and str(raw_gst).strip() != '':
+            try:
+                gst_percent = Decimal(str(raw_gst))
+            except Exception:
+                gst_percent = gst_cfg['gst_rate']
+        else:
+            gst_percent = gst_cfg['gst_rate'] if gst_cfg['gst_enabled'] else Decimal('0.00')
+
+        if gst_percent < Decimal('0.00') or gst_percent > Decimal('100.00'):
+            return Response(
+                {'success': False, 'message': 'GST percentage must be between 0 and 100.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            credit_days = max(0, int(request.data.get('credit_days') or 0))
+        except Exception:
+            credit_days = 0
+
+        dealer_obj = None
+        raw_dealer_id = request.data.get('dealer_id') or request.data.get('dealer') or request.data.get('franchise_id')
+        if raw_dealer_id:
+            dealer_obj = _resolve_dealer(request.user, raw_dealer_id)
+
+        buyer_state = str(
+            request.data.get('place_of_supply')
+            or request.data.get('gst_state_name')
+            or (getattr(dealer_obj, 'fssai_state', '') if dealer_obj else '')
+            or (getattr(getattr(getattr(dealer_obj, 'user', None), 'profile', None), 'state', '') if dealer_obj else '')
+            or ''
+        ).strip()
+        buyer_gstin = str(
+            request.data.get('billed_to_gstin')
+            or (getattr(dealer_obj, 'gst_number', '') if dealer_obj else '')
+            or ''
+        ).strip()
+        is_intra_state = resolve_is_intra_state(billing_profile, buyer_state=buyer_state, buyer_gstin=buyer_gstin)
+
+        calc = calculate_order_tax_and_totals(
+            subtotal=subtotal,
+            is_intra_state=is_intra_state,
+            gst_rate=gst_percent,
+            is_price_inclusive_gst=bool(request.data.get('is_price_inclusive_gst', False)),
+            is_delivery_taxable=False,
+            round_off_enabled=gst_cfg['round_off_enabled'],
+            gst_enabled=(gst_percent > Decimal('0.00')),
+        )
+
+        gst_total = calc['total_tax']
+        cgst_amt = calc['cgst_amount']
+        sgst_amt = calc['sgst_amount']
+        igst_amt = calc['igst_amount']
+        round_off_amt = calc['round_off_amount']
+        grand_total = calc['grand_total']
+
+        order_obj = None
+        order_ref = str(request.data.get('order_id') or request.data.get('order_number') or '').strip()
+        if order_ref:
+            from orders.models import Order
+            clean_oid = order_ref.replace('ORD-', '').replace('#', '').strip()
+            if clean_oid.isdigit():
+                order_obj = Order.objects.filter(id=int(clean_oid)).first()
+
+        invoice_type = request.data.get('invoice_type') or 'DEALER_PURCHASE_INVOICE'
+        if invoice_type not in dict(Invoice.INVOICE_TYPE_CHOICES):
+            invoice_type = 'DEALER_PURCHASE_INVOICE'
+
+        due_date_val = None
+        if request.data.get('due_date'):
+            try:
+                due_date_val = datetime.date.fromisoformat(str(request.data.get('due_date'))[:10])
+            except Exception:
+                due_date_val = None
+        if not due_date_val:
+            due_date_val = timezone.now().date() + datetime.timedelta(days=credit_days)
+
+        import uuid as _uuid
+        inv_number = str(request.data.get('invoice_number') or '').strip()
+        if not inv_number:
+            inv_number = f"INV-{timezone.now().strftime('%Y%m')}-{Invoice.objects.count() + 1:04d}-{str(_uuid.uuid4())[:4].upper()}"
+
+        notes = str(request.data.get('notes') or '').strip()
+        snapshot = {
+            'manual_invoice': True,
+            'credit_days': credit_days,
+            'notes': notes,
+            'gst_rate': float(calc['gst_rate']),
+            'cgst_rate': float(calc['cgst_rate']),
+            'sgst_rate': float(calc['sgst_rate']),
+            'igst_rate': float(calc['igst_rate']),
+            'cgst_amount': float(cgst_amt),
+            'sgst_amount': float(sgst_amt),
+            'igst_amount': float(igst_amt),
+            'round_off_amount': float(round_off_amt),
+            'is_intra_state': is_intra_state,
+            'place_of_supply': buyer_state or (billing_profile.state_name if billing_profile else 'Chhattisgarh'),
+        }
+
+        invoice = Invoice.objects.create(
+            invoice_number=inv_number,
+            dealer=dealer_obj,
+            order=order_obj,
+            invoice_type=invoice_type,
+            billed_to_name=billed_to_name,
+            billed_to_gstin=buyer_gstin,
+            billed_to_address=str(request.data.get('billed_to_address') or (getattr(dealer_obj, 'address', '') if dealer_obj else '') or '').strip(),
+            subtotal=calc['subtotal'],
+            taxable_amount=calc['taxable_amount'],
+            tax_rate=calc['gst_rate'],
+            cgst_rate=calc['cgst_rate'],
+            sgst_rate=calc['sgst_rate'],
+            igst_rate=calc['igst_rate'],
+            cgst_amount=cgst_amt,
+            sgst_amount=sgst_amt,
+            igst_amount=igst_amt,
+            round_off_amount=round_off_amt,
+            grand_total=grand_total,
+            amount_paid=Decimal('0.00'),
+            is_gst_invoice=calc['gst_rate'] > Decimal('0.00'),
+            place_of_supply=buyer_state or (billing_profile.state_name if billing_profile else 'Chhattisgarh'),
+            due_date=due_date_val,
+            financial_snapshot=snapshot,
+            status='UNPAID',
+        )
+        if dealer_obj and invoice_type == 'DEALER_PURCHASE_INVOICE':
+            from billing.models import DealerCreditProfile
+            cp, _ = DealerCreditProfile.objects.get_or_create(dealer=dealer_obj)
+            cp.current_outstanding = (cp.current_outstanding or Decimal('0.00')) + grand_total
+            cp.save(update_fields=['current_outstanding', 'updated_at'])
+            FranchiseLedgerEntry.objects.create(
+                dealer=dealer_obj,
+                entry_date=timezone.now(),
+                entry_type='DEBIT_INVOICE',
+                reference_type='INVOICE',
+                reference_id=invoice.id,
+                document_number=invoice.invoice_number,
+                description=notes or f"Manual Invoice {invoice.invoice_number}",
+                debit_amount=grand_total,
+                credit_amount=Decimal('0.00'),
+                running_balance=cp.current_outstanding,
+                created_by=user,
+            )
+        return Response({
+            'success': True,
+            'message': f'Invoice {invoice.invoice_number} created successfully.',
+            'invoice': InvoiceSerializer(invoice).data,
+        }, status=status.HTTP_201_CREATED)
 
 
 class InvoiceDetailAPIView(generics.RetrieveAPIView):
@@ -341,9 +544,44 @@ class DealerCreditProfileAPIView(views.APIView):
         if not dealer:
             return Response({'error': 'Dealer not found.'}, status=status.HTTP_404_NOT_FOUND)
         profile, _ = DealerCreditProfile.objects.get_or_create(dealer=dealer)
+        old_limit = Decimal(str(profile.credit_limit or '0.00'))
+        old_terms = int(profile.payment_terms_days or 15)
+        old_status = profile.credit_status
+
         serializer = DealerCreditProfileSerializer(profile, data=request.data, partial=True)
         if serializer.is_valid():
-            serializer.save()
+            updated = serializer.save()
+            new_limit = Decimal(str(updated.credit_limit or '0.00'))
+            new_terms = int(updated.payment_terms_days or 15)
+            new_status = updated.credit_status
+
+            if old_limit != new_limit or old_terms != new_terms or old_status != new_status:
+                note_text = str(request.data.get('notes') or request.data.get('reason') or 'Admin updated franchise credit profile').strip()
+                FranchiseCreditLimitAudit.objects.create(
+                    dealer=dealer,
+                    old_limit=old_limit,
+                    new_limit=new_limit,
+                    old_terms_days=old_terms,
+                    new_terms_days=new_terms,
+                    old_status=old_status,
+                    new_status=new_status,
+                    changed_by=request.user,
+                    notes=note_text,
+                )
+                FranchiseLedgerEntry.objects.create(
+                    dealer=dealer,
+                    entry_date=timezone.now(),
+                    entry_type='CREDIT_LIMIT_CHANGE',
+                    reference_type='CREDIT_PROFILE',
+                    reference_id=updated.id,
+                    document_number=f"CL-{dealer.dealer_code}",
+                    description=f"Credit Terms Updated: Limit Rs.{old_limit:,.2f} -> Rs.{new_limit:,.2f}, Terms {old_terms}d -> {new_terms}d, Status {old_status} -> {new_status}. {note_text}",
+                    debit_amount=Decimal('0.00'),
+                    credit_amount=Decimal('0.00'),
+                    running_balance=updated.current_outstanding,
+                    created_by=request.user,
+                )
+
             data = serializer.data
             return Response({
                 'success': True,
@@ -441,10 +679,13 @@ class CompanyBillingProfileAPIView(views.APIView):
     permission_classes = [permissions.IsAuthenticated, DenyStockManager]
 
     def get(self, request):
-        profile = CompanyBillingProfile.objects.first()
+        profile = CompanyBillingProfile.objects.filter(is_configured=True).first() or CompanyBillingProfile.objects.first()
         if not profile:
             profile = CompanyBillingProfile.objects.create()
-        return Response(CompanyBillingProfileSerializer(profile).data)
+        data = dict(CompanyBillingProfileSerializer(profile).data)
+        logs = GSTConfigurationAuditLog.objects.select_related('changed_by').all()[:20]
+        data['gst_audit_logs'] = GSTConfigurationAuditLogSerializer(logs, many=True).data
+        return Response(data)
 
     def put(self, request):
         if not request.user or not request.user.is_authenticated:
@@ -453,74 +694,59 @@ class CompanyBillingProfileAPIView(views.APIView):
         if not is_admin:
             return Response({'error': 'Unauthorized: Only administrator can change billing and GST configuration.'}, status=status.HTTP_403_FORBIDDEN)
 
-        profile = CompanyBillingProfile.objects.first()
+        profile = CompanyBillingProfile.objects.filter(is_configured=True).first() or CompanyBillingProfile.objects.first()
         if not profile:
             profile = CompanyBillingProfile.objects.create()
-        serializer = CompanyBillingProfileSerializer(profile, data=request.data, partial=True)
+
+        old_rate = Decimal(str(profile.default_gst_rate or '0.00'))
+        old_enabled = bool(getattr(profile, 'gst_enabled', True))
+        old_inclusive = bool(getattr(profile, 'is_price_inclusive_gst', False))
+        old_round_off = bool(getattr(profile, 'round_off_enabled', False))
+
+        payload = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+        if 'default_gst_rate' in payload and payload.get('default_gst_rate') is not None:
+            try:
+                new_rate_dec = Decimal(str(payload.get('default_gst_rate')))
+                if new_rate_dec < Decimal('0.00') or new_rate_dec > Decimal('100.00'):
+                    return Response({'error': 'GST percentage must be between 0 and 100.'}, status=status.HTTP_400_BAD_REQUEST)
+                half = (new_rate_dec / Decimal('2.00')).quantize(Decimal('0.01'))
+                payload['cgst_rate'] = str(half)
+                payload['sgst_rate'] = str(new_rate_dec - half)
+                payload['igst_rate'] = str(new_rate_dec)
+            except Exception:
+                return Response({'error': 'Invalid GST rate value.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        serializer = CompanyBillingProfileSerializer(profile, data=payload, partial=True)
         if serializer.is_valid():
-            serializer.save(is_configured=True)
-            return Response(serializer.data)
+            updated = serializer.save(is_configured=True)
+            new_rate = Decimal(str(updated.default_gst_rate or '0.00'))
+            new_enabled = bool(getattr(updated, 'gst_enabled', True))
+            new_inclusive = bool(getattr(updated, 'is_price_inclusive_gst', False))
+            new_round_off = bool(getattr(updated, 'round_off_enabled', False))
+
+            if (
+                old_rate != new_rate
+                or old_enabled != new_enabled
+                or old_inclusive != new_inclusive
+                or old_round_off != new_round_off
+            ):
+                GSTConfigurationAuditLog.objects.create(
+                    old_rate=old_rate,
+                    new_rate=new_rate,
+                    old_gst_enabled=old_enabled,
+                    new_gst_enabled=new_enabled,
+                    old_is_inclusive=old_inclusive,
+                    new_is_inclusive=new_inclusive,
+                    effective_date=getattr(updated, 'gst_effective_date', None) or timezone.now().date(),
+                    notes=str(request.data.get('gst_change_reason') or request.data.get('notes') or request.data.get('reason') or 'Admin updated centralized GST configuration').strip(),
+                    changed_by=request.user,
+                )
+
+            data = dict(serializer.data)
+            logs = GSTConfigurationAuditLog.objects.select_related('changed_by').all()[:20]
+            data['gst_audit_logs'] = GSTConfigurationAuditLogSerializer(logs, many=True).data
+            return Response(data)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-
-class CalculateTaxAPIView(views.APIView):
-    """
-    Authoritative server endpoint for calculating taxes, discounts, delivery, and grand total.
-    Ensures frontend checkout and preview displays exact backend numbers.
-    """
-    permission_classes = [permissions.AllowAny]
-
-    def post(self, request):
-        from billing.tax_calculator import calculate_order_tax_and_totals
-        profile = CompanyBillingProfile.objects.filter(is_configured=True).first() or CompanyBillingProfile.objects.first()
-        company_state = (profile.state_name if profile and profile.state_name else 'Chhattisgarh').strip().lower()
-        customer_state = str(request.data.get('customer_state') or request.data.get('gst_state_name') or 'Chhattisgarh').strip().lower()
-        is_intra_state = (not customer_state) or (customer_state == company_state)
-
-        gst_rate = profile.default_gst_rate if (profile and profile.default_gst_rate is not None) else Decimal('18.00')
-        is_price_inclusive = getattr(profile, 'is_price_inclusive_gst', False)
-        is_delivery_taxable = getattr(profile, 'is_delivery_taxable', True)
-
-        subtotal = request.data.get('subtotal', 0.0)
-        delivery_charges = request.data.get('delivery_charges', 0.0)
-        promo_discount = request.data.get('promotional_discount') or request.data.get('discount_amount', 0.0)
-        points_discount = request.data.get('points_discount_amount', 0.0)
-        wallet_debited = request.data.get('wallet_amount_debited', 0.0)
-
-        res = calculate_order_tax_and_totals(
-            subtotal=subtotal,
-            delivery_fee=delivery_charges,
-            promo_discount=promo_discount,
-            points_discount=points_discount,
-            wallet_debited=wallet_debited,
-            is_intra_state=is_intra_state,
-            gst_rate=gst_rate,
-            is_price_inclusive_gst=is_price_inclusive,
-            is_delivery_taxable=is_delivery_taxable,
-        )
-
-        return Response({
-            'subtotal': float(res['subtotal']),
-            'delivery_charges': float(res['delivery_charges']),
-            'promotional_discount': float(res['promotional_discount']),
-            'points_discount': float(res['points_discount']),
-            'total_discount': float(res['total_discount']),
-            'taxable_amount': float(res['taxable_amount']),
-            'gst_rate': float(res['gst_rate']),
-            'cgst_rate': float(res['cgst_rate']),
-            'sgst_rate': float(res['sgst_rate']),
-            'igst_rate': float(res['igst_rate']),
-            'cgst_amount': float(res['cgst_amount']),
-            'sgst_amount': float(res['sgst_amount']),
-            'igst_amount': float(res['igst_amount']),
-            'total_tax': float(res['total_tax']),
-            'grand_total': float(res['grand_total']),
-            'net_payable': float(res['net_payable']),
-            'is_price_inclusive_gst': res['is_price_inclusive_gst'],
-            'is_delivery_taxable': res['is_delivery_taxable'],
-            'is_intra_state': res['is_intra_state'],
-            'place_of_supply': customer_state or 'chhattisgarh',
-        })
 
 
 class RecordOrderPaymentAPIView(views.APIView):
@@ -1746,24 +1972,28 @@ class CustomerOutstandingBreakdownAPIView(views.APIView):
 class CalculateTaxAPIView(views.APIView):
     """
     POST /api/billing/calculate-tax/
-    Takes subtotal, delivery_fee, promo_discount, points_discount, wallet_debited.
-    Calculates authoritative taxes using active CompanyBillingProfile and returns full breakdown:
-    taxable_amount, gst_rate, cgst_rate, sgst_rate, igst_rate, cgst_amount, sgst_amount, igst_amount,
-    tax_amount, total_tax, grand_total, net_payable, is_price_inclusive_gst, is_delivery_taxable.
+    Takes subtotal, delivery_fee/delivery_charges, promo_discount, points_discount, wallet_debited,
+    optional customer_state / gst_state_name / buyer_gstin / is_intra_state.
+    Calculates authoritative taxes using centralized active CompanyBillingProfile.
     """
     permission_classes = [permissions.AllowAny]
 
     def post(self, request, *args, **kwargs):
         subtotal = request.data.get('subtotal', 0)
         delivery_fee = request.data.get('delivery_fee', request.data.get('delivery_charges', 0))
-        promo_discount = request.data.get('promo_discount', request.data.get('discount', 0))
-        points_discount = request.data.get('points_discount', 0)
-        wallet_debited = request.data.get('wallet_debited', 0)
-        is_intra_state = request.data.get('is_intra_state', True)
+        promo_discount = request.data.get('promo_discount', request.data.get('promotional_discount', request.data.get('discount_amount', request.data.get('discount', 0))))
+        points_discount = request.data.get('points_discount', request.data.get('points_discount_amount', 0))
+        wallet_debited = request.data.get('wallet_debited', request.data.get('wallet_amount_debited', 0))
 
-        profile = CompanyBillingProfile.objects.filter(is_configured=True).first()
-        if not profile:
-            profile = CompanyBillingProfile.objects.first()
+        gst_cfg = get_active_gst_config()
+        profile = gst_cfg['profile']
+        buyer_state = request.data.get('customer_state') or request.data.get('gst_state_name') or request.data.get('place_of_supply') or ''
+        buyer_gstin = request.data.get('buyer_gstin') or request.data.get('gstin') or ''
+
+        if 'is_intra_state' in request.data and request.data.get('is_intra_state') is not None and not buyer_state and not buyer_gstin:
+            is_intra_state = bool(request.data.get('is_intra_state'))
+        else:
+            is_intra_state = resolve_is_intra_state(profile, buyer_state=buyer_state, buyer_gstin=buyer_gstin)
 
         calc = calculate_order_tax_and_totals(
             subtotal=subtotal,
@@ -1772,6 +2002,11 @@ class CalculateTaxAPIView(views.APIView):
             points_discount=points_discount,
             wallet_debited=wallet_debited,
             is_intra_state=is_intra_state,
+            gst_rate=gst_cfg['gst_rate'],
+            is_price_inclusive_gst=gst_cfg['is_price_inclusive_gst'],
+            is_delivery_taxable=gst_cfg['is_delivery_taxable'],
+            round_off_enabled=gst_cfg['round_off_enabled'],
+            gst_enabled=gst_cfg['gst_enabled'],
             profile=profile,
         )
 
@@ -1779,8 +2014,12 @@ class CalculateTaxAPIView(views.APIView):
             'success': True,
             'subtotal': float(calc['subtotal']),
             'delivery_fee': float(calc['delivery_charges']),
+            'delivery_charges': float(calc['delivery_charges']),
+            'promotional_discount': float(calc['promotional_discount']),
+            'points_discount': float(calc['points_discount']),
             'total_discount': float(calc['total_discount']),
             'taxable_amount': float(calc['taxable_amount']),
+            'gst_enabled': bool(calc.get('gst_enabled', True)),
             'gst_rate': float(calc['gst_rate']),
             'cgst_rate': float(calc['cgst_rate']),
             'sgst_rate': float(calc['sgst_rate']),
@@ -1790,8 +2029,198 @@ class CalculateTaxAPIView(views.APIView):
             'igst_amount': float(calc['igst_amount']),
             'tax_amount': float(calc['tax_amount']),
             'total_tax': float(calc['total_tax']),
+            'round_off_amount': float(calc.get('round_off_amount', 0)),
             'grand_total': float(calc['grand_total']),
             'net_payable': float(calc['net_payable']),
             'is_price_inclusive_gst': calc['is_price_inclusive_gst'],
             'is_delivery_taxable': calc['is_delivery_taxable'],
+            'is_intra_state': calc['is_intra_state'],
+            'place_of_supply': buyer_state or (profile.state_name if profile and profile.state_name else 'Chhattisgarh'),
         })
+
+
+# =====================================================================
+# FRANCHISE ACCOUNTS, PARTIAL PAYMENTS, ADVANCES & FINANCIAL LEDGER
+# =====================================================================
+
+class FranchiseAccountsOverviewAPIView(views.APIView):
+    """GET /api/billing/franchise-accounts/"""
+    permission_classes = [permissions.IsAuthenticated, DenyStockManager]
+
+    def get(self, request):
+        user = request.user
+        is_admin = user.is_superuser or user.is_staff or (hasattr(user, 'profile') and user.profile.role in ['super_admin', 'admin'])
+        if not is_admin:
+            dealer = getattr(user, 'franchise_profile', None)
+            if not dealer:
+                return Response({'error': 'Unauthorized'}, status=status.HTTP_403_FORBIDDEN)
+            from billing.franchise_ledger_services import get_franchise_account_detail
+            detail = get_franchise_account_detail(dealer)
+            return Response({
+                'success': True,
+                'summary': {'total_franchises': 1, 'total_outstanding': detail['summary']['current_outstanding']},
+                'franchises': [{**detail['dealer'], **detail['summary'], 'dealer_id': dealer.id}],
+            })
+        from billing.franchise_ledger_services import get_franchise_accounts_overview
+        data = get_franchise_accounts_overview()
+        return Response({'success': True, **data})
+
+
+class FranchiseAccountDetailAPIView(views.APIView):
+    """GET /api/billing/franchise-accounts/<dealer_id>/"""
+    permission_classes = [permissions.IsAuthenticated, DenyStockManager]
+
+    def get(self, request, dealer_id):
+        dealer = _resolve_dealer(request.user, dealer_id)
+        if not dealer:
+            return Response({'error': 'Franchise not found.'}, status=status.HTTP_404_NOT_FOUND)
+        user = request.user
+        is_admin = user.is_superuser or user.is_staff or (hasattr(user, 'profile') and user.profile.role in ['super_admin', 'admin'])
+        if not is_admin:
+            my_dealer = getattr(user, 'franchise_profile', None)
+            if not my_dealer or my_dealer.id != dealer.id:
+                return Response({'error': 'Unauthorized'}, status=status.HTTP_403_FORBIDDEN)
+
+        from billing.franchise_ledger_services import get_franchise_account_detail
+        start_date = request.query_params.get('start_date')
+        end_date = request.query_params.get('end_date')
+        data = get_franchise_account_detail(dealer, start_date=start_date, end_date=end_date)
+        return Response({'success': True, **data})
+
+
+class FranchisePaymentCreateAPIView(views.APIView):
+    """POST /api/billing/franchise-accounts/<dealer_id>/payments/"""
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+
+    def post(self, request, dealer_id):
+        dealer = _resolve_dealer(request.user, dealer_id)
+        if not dealer:
+            return Response({'error': 'Franchise not found.'}, status=status.HTTP_404_NOT_FOUND)
+        from billing.franchise_ledger_services import record_franchise_payment_atomic, get_franchise_account_detail
+        try:
+            payment, cp = record_franchise_payment_atomic(dealer, request.data, actor=request.user)
+            detail = get_franchise_account_detail(dealer)
+            return Response({
+                'success': True,
+                'message': f'Payment {payment.payment_number} recorded successfully.',
+                'payment_id': payment.id,
+                'payment_number': payment.payment_number,
+                'current_outstanding': float(cp.current_outstanding),
+                'unallocated_advance': float(cp.unallocated_advance),
+                'account': detail,
+            }, status=status.HTTP_201_CREATED)
+        except Exception as e:
+            return Response({'success': False, 'error': str(e), 'message': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class FranchisePaymentAllocateAPIView(views.APIView):
+    """POST /api/billing/franchise-accounts/<dealer_id>/payments/<payment_id>/allocate/"""
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+
+    def post(self, request, dealer_id, payment_id):
+        dealer = _resolve_dealer(request.user, dealer_id)
+        if not dealer:
+            return Response({'error': 'Franchise not found.'}, status=status.HTTP_404_NOT_FOUND)
+        from billing.franchise_ledger_services import allocate_franchise_payment_atomic, get_franchise_account_detail
+        try:
+            allocs = request.data.get('allocations') or []
+            if not allocs and request.data.get('invoice_id'):
+                allocs = [{'invoice_id': request.data.get('invoice_id'), 'amount': request.data.get('amount')}]
+            payment, cp = allocate_franchise_payment_atomic(dealer, payment_id, allocs, actor=request.user)
+            return Response({
+                'success': True,
+                'message': f'Advance from {payment.payment_number} allocated successfully.',
+                'account': get_franchise_account_detail(dealer),
+            })
+        except Exception as e:
+            return Response({'success': False, 'error': str(e), 'message': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class FranchisePaymentReverseAPIView(views.APIView):
+    """POST /api/billing/franchise-accounts/<dealer_id>/payments/<payment_id>/reverse/"""
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+
+    def post(self, request, dealer_id, payment_id):
+        dealer = _resolve_dealer(request.user, dealer_id)
+        if not dealer:
+            return Response({'error': 'Franchise not found.'}, status=status.HTTP_404_NOT_FOUND)
+        from billing.franchise_ledger_services import reverse_franchise_payment_atomic, get_franchise_account_detail
+        try:
+            reason = request.data.get('reason') or request.data.get('notes') or ''
+            payment, cp = reverse_franchise_payment_atomic(dealer, payment_id, reason, actor=request.user)
+            return Response({
+                'success': True,
+                'message': f'Payment {payment.payment_number} reversed cleanly.',
+                'account': get_franchise_account_detail(dealer),
+            })
+        except Exception as e:
+            return Response({'success': False, 'error': str(e), 'message': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class FranchiseLedgerAdjustmentAPIView(views.APIView):
+    """POST /api/billing/franchise-accounts/<dealer_id>/adjustments/"""
+    permission_classes = [permissions.IsAuthenticated, IsAdminRole]
+
+    def post(self, request, dealer_id):
+        dealer = _resolve_dealer(request.user, dealer_id)
+        if not dealer:
+            return Response({'error': 'Franchise not found.'}, status=status.HTTP_404_NOT_FOUND)
+        from billing.franchise_ledger_services import create_franchise_ledger_adjustment_atomic, get_franchise_account_detail
+        try:
+            adj_type = request.data.get('adjustment_type') or 'CREDIT_ADJUSTMENT'
+            amount = request.data.get('amount')
+            reason = request.data.get('reason') or request.data.get('notes') or ''
+            ref = request.data.get('reference_number') or ''
+            inv_id = request.data.get('invoice_id')
+            entry, cp = create_franchise_ledger_adjustment_atomic(
+                dealer, adj_type, amount, reason, reference=ref, invoice_id=inv_id, actor=request.user
+            )
+            return Response({
+                'success': True,
+                'message': f'Ledger adjustment {entry.document_number} posted.',
+                'account': get_franchise_account_detail(dealer),
+            }, status=status.HTTP_201_CREATED)
+        except Exception as e:
+            return Response({'success': False, 'error': str(e), 'message': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class _CSVPassRenderer(renderers.BaseRenderer):
+    media_type = 'text/csv'
+    format = 'csv'
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        return data
+
+
+class _PDFPassRenderer(renderers.BaseRenderer):
+    media_type = 'application/pdf'
+    format = 'pdf'
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        return data
+
+
+class FranchiseStatementExportAPIView(views.APIView):
+    """GET /api/billing/franchise-accounts/<dealer_id>/statement/export/?format=csv|pdf"""
+    permission_classes = [permissions.IsAuthenticated, DenyStockManager]
+    renderer_classes = [renderers.JSONRenderer, _CSVPassRenderer, _PDFPassRenderer]
+
+    def get(self, request, dealer_id):
+        dealer = _resolve_dealer(request.user, dealer_id)
+        if not dealer:
+            return Response({'error': 'Franchise not found.'}, status=status.HTTP_404_NOT_FOUND)
+        user = request.user
+        is_admin = user.is_superuser or user.is_staff or (hasattr(user, 'profile') and user.profile.role in ['super_admin', 'admin'])
+        if not is_admin:
+            my_dealer = getattr(user, 'franchise_profile', None)
+            if not my_dealer or my_dealer.id != dealer.id:
+                return Response({'error': 'Unauthorized'}, status=status.HTTP_403_FORBIDDEN)
+
+        fmt = request.query_params.get('format', 'csv')
+        start_date = request.query_params.get('start_date')
+        end_date = request.query_params.get('end_date')
+        from billing.franchise_ledger_services import export_franchise_statement
+        content, content_type, filename = export_franchise_statement(dealer, fmt=fmt, start_date=start_date, end_date=end_date)
+        resp = HttpResponse(content, content_type=content_type)
+        resp['Content-Disposition'] = f'attachment; filename="{filename}"'
+        resp['Access-Control-Expose-Headers'] = 'Content-Disposition'
+        return resp
+

@@ -446,28 +446,22 @@ class OrderListCreateView(APIView):
 
             subtotal_dec = Decimal(str(calc_amount)).quantize(Decimal('0.01'))
 
-            from billing.models import CompanyBillingProfile
-            from billing.tax_calculator import calculate_order_tax_and_totals
+            from billing.tax_calculator import (
+                calculate_order_tax_and_totals,
+                get_active_gst_config,
+                resolve_is_intra_state,
+            )
 
-            billing_profile = CompanyBillingProfile.objects.filter(is_configured=True).first() or CompanyBillingProfile.objects.first()
-            if billing_profile and billing_profile.default_gst_rate is not None:
-                configured_gst_rate = Decimal(str(billing_profile.default_gst_rate))
-                is_price_inclusive = getattr(billing_profile, 'is_price_inclusive_gst', True)
-                is_delivery_taxable = getattr(billing_profile, 'is_delivery_taxable', False)
-                company_state = (billing_profile.state_name if billing_profile.state_name else 'Chhattisgarh').strip().lower()
-            elif billing_profile and billing_profile.cgst_rate and billing_profile.sgst_rate:
-                configured_gst_rate = Decimal(str(billing_profile.cgst_rate + billing_profile.sgst_rate))
-                is_price_inclusive = getattr(billing_profile, 'is_price_inclusive_gst', True)
-                is_delivery_taxable = getattr(billing_profile, 'is_delivery_taxable', False)
-                company_state = (billing_profile.state_name if billing_profile.state_name else 'Chhattisgarh').strip().lower()
-            else:
-                configured_gst_rate = Decimal('0.00')
-                is_price_inclusive = True
-                is_delivery_taxable = False
-                company_state = 'chhattisgarh'
-
-            customer_state = gst_state_name.strip().lower() if gst_state_name else 'chhattisgarh'
-            is_intra_state = (not customer_state) or (customer_state == company_state)
+            gst_cfg = get_active_gst_config()
+            billing_profile = gst_cfg['profile']
+            configured_gst_rate = gst_cfg['gst_rate']
+            is_price_inclusive = gst_cfg['is_price_inclusive_gst']
+            is_delivery_taxable = gst_cfg['is_delivery_taxable']
+            is_intra_state = resolve_is_intra_state(
+                billing_profile,
+                buyer_state=gst_state_name,
+                buyer_gstin=gstin,
+            )
 
             tax_calc = calculate_order_tax_and_totals(
                 subtotal=subtotal_dec,
@@ -479,6 +473,8 @@ class OrderListCreateView(APIView):
                 gst_rate=configured_gst_rate,
                 is_price_inclusive_gst=is_price_inclusive,
                 is_delivery_taxable=is_delivery_taxable,
+                round_off_enabled=gst_cfg['round_off_enabled'],
+                gst_enabled=gst_cfg['gst_enabled'],
             )
 
             grand_total_dec = tax_calc['grand_total']

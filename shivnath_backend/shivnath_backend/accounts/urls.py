@@ -47,6 +47,9 @@ from .views import (
     ProtectedDealerDocumentView,
     VerifyFranchiseFSSAIView,
     FranchiseFSSAIDetailView,
+    FSSAIReviewQueueView,
+    FSSAIReviewActionView,
+    FranchiseFSSAIReuploadView,
     SuperAdminSeedDemoDataView,
     CustomerDetailHistoryView,
     RegisterDeviceTokenView,
@@ -269,6 +272,21 @@ urlpatterns = [
         'franchises/<int:pk>/fssai/',
         FranchiseFSSAIDetailView.as_view(),
         name='franchise-fssai-alias'
+    ),
+    path(
+        'fssai/review-queue/',
+        FSSAIReviewQueueView.as_view(),
+        name='fssai-review-queue'
+    ),
+    path(
+        'fssai/<int:pk>/review/',
+        FSSAIReviewActionView.as_view(),
+        name='fssai-review-action'
+    ),
+    path(
+        'fssai/reupload/',
+        FranchiseFSSAIReuploadView.as_view(),
+        name='fssai-reupload'
     ),
     path(
         'franchises/create/',

@@ -634,9 +634,12 @@ from rest_framework import generics, permissions, views
 from .models import (
     RawMaterial,
     ProductionBatch,
+    ProductionBatchComponentCost,
+    ProductionBatchPriceAuditLog,
     DealerStockBatch,
     DealerStockRequest,
     DealerStockRequestAllocation,
+    DealerStockRequestStatusHistory,
     InventoryTransactionLedger,
     Expense,
     DailyBusinessReport,
@@ -645,21 +648,26 @@ from .models import (
 from .serializers import (
     RawMaterialSerializer,
     ProductionBatchSerializer,
+    ProductionBatchComponentCostSerializer,
+    ProductionBatchPriceAuditLogSerializer,
     DealerStockBatchSerializer,
     DealerStockRequestSerializer,
     DealerStockRequestAllocationSerializer,
+    DealerStockRequestStatusHistorySerializer,
     InventoryTransactionLedgerSerializer,
     ExpenseSerializer,
     DailyBusinessReportSerializer,
 )
 from .services import (
     create_production_batch_atomic,
+    apply_custom_batch_pricing_atomic,
     record_batch_collection_atomic,
     allocate_and_dispatch_stock_request_atomic,
     receive_stock_request_atomic,
     get_dealer_stock_request_fulfillment_details,
     fulfill_dealer_stock_request_atomic,
     fulfill_all_pending_dealer_stock_requests,
+    update_dealer_stock_request_status_atomic,
 )
 
 
@@ -680,6 +688,16 @@ class RawMaterialListCreateAPIView(generics.ListCreateAPIView):
         return qs
 
 
+class RawMaterialDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
+    queryset = RawMaterial.objects.all()
+    serializer_class = RawMaterialSerializer
+
+    def get_permissions(self):
+        if self.request.method in ['GET', 'HEAD', 'OPTIONS']:
+            return [permissions.IsAuthenticated()]
+        return [IsStockManagerOrAdmin()]
+
+
 class ProductionBatchListCreateAPIView(views.APIView):
     def get_permissions(self):
         if self.request.method in ['GET', 'HEAD', 'OPTIONS']:
@@ -687,7 +705,13 @@ class ProductionBatchListCreateAPIView(views.APIView):
         return [IsStockManagerOrAdmin()]
 
     def get(self, request):
-        batches = ProductionBatch.objects.select_related('product', 'linked_order').prefetch_related('dealer_request_allocations').all()
+        batches = ProductionBatch.objects.select_related(
+            'product', 'linked_order'
+        ).prefetch_related(
+            'dealer_request_allocations',
+            'component_costs__raw_material',
+            'price_audit_logs__changed_by',
+        ).all()
         product_id = request.query_params.get('product_id')
         if product_id:
             batches = batches.filter(product_id=product_id)
@@ -714,6 +738,7 @@ class ProductionBatchListCreateAPIView(views.APIView):
         label_requirement = request.data.get('label_requirement')
         printing_requirement = request.data.get('printing_requirement')
         branding_requirement = request.data.get('branding_requirement')
+        component_costs = request.data.get('component_costs') or request.data.get('components')
 
         if not product_id or not qty:
             return Response({'error': 'Product and quantity_produced_units are required.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -731,6 +756,8 @@ class ProductionBatchListCreateAPIView(views.APIView):
                 label_requirement=label_requirement,
                 printing_requirement=printing_requirement,
                 branding_requirement=branding_requirement,
+                component_costs=component_costs,
+                custom_pricing=request.data,
                 actor=request.user
             )
             batch.refresh_from_db()
@@ -738,6 +765,40 @@ class ProductionBatchListCreateAPIView(views.APIView):
             return Response({'success': True, 'message': 'Production batch created successfully.', 'data': data, **data}, status=status.HTTP_201_CREATED)
         except Exception as e:
             return Response({'success': False, 'message': str(e), 'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class ProductionBatchCustomPricingAPIView(views.APIView):
+    """
+    GET / PATCH / POST /api/inventory/production-batches/<pk>/custom-pricing/
+    Inspects or updates component-wise pricing, charges, margin, GST, and received payment
+    on a specific production batch without modifying global Product or RawMaterial catalog prices.
+    """
+    permission_classes = [IsAdminRole]
+
+    def get(self, request, pk):
+        batch = get_object_or_404(
+            ProductionBatch.objects.prefetch_related('component_costs__raw_material', 'price_audit_logs__changed_by'),
+            pk=pk,
+        )
+        return Response({'success': True, 'batch': ProductionBatchSerializer(batch, context={'request': request}).data})
+
+    def patch(self, request, pk):
+        batch = get_object_or_404(ProductionBatch, pk=pk)
+        try:
+            updated = apply_custom_batch_pricing_atomic(batch, request.data, actor=request.user, is_initial=False)
+            updated.refresh_from_db()
+            data = ProductionBatchSerializer(updated, context={'request': request}).data
+            return Response({
+                'success': True,
+                'message': f'Custom costing updated for batch {updated.batch_number}.',
+                'batch': data,
+                'data': data,
+            })
+        except Exception as e:
+            return Response({'success': False, 'error': str(e), 'message': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, pk):
+        return self.patch(request, pk)
 
 
 class ProductionBatchCollectionAPIView(views.APIView):
@@ -904,7 +965,12 @@ class DealerStockRequestListCreateAPIView(views.APIView):
 
     def get(self, request):
         user = request.user
-        qs = DealerStockRequest.objects.select_related('product', 'dealer').prefetch_related('allocations__production_batch').all()
+        qs = DealerStockRequest.objects.select_related(
+            'product', 'dealer', 'invoice'
+        ).prefetch_related(
+            'allocations__production_batch',
+            'status_history__changed_by',
+        ).all()
 
         dealer = getattr(user, 'franchise_profile', None)
         if dealer:
@@ -1080,6 +1146,13 @@ class DealerStockRequestListCreateAPIView(views.APIView):
                             dealer_notes=notes,
                             status='REQUESTED'
                         )
+                        DealerStockRequestStatusHistory.objects.create(
+                            stock_request=stock_req,
+                            old_status='',
+                            new_status='REQUESTED',
+                            changed_by=request.user if request.user.is_authenticated else None,
+                            notes=notes or 'Order received from franchise',
+                        )
                         created_requests.append(stock_req)
 
                 # Authoritative notification to Admin and Super Admin
@@ -1142,6 +1215,13 @@ class DealerStockRequestListCreateAPIView(views.APIView):
                 requested_quantity=qty_int,
                 dealer_notes=notes,
                 status='REQUESTED'
+            )
+            DealerStockRequestStatusHistory.objects.create(
+                stock_request=stock_req,
+                old_status='',
+                new_status='REQUESTED',
+                changed_by=request.user if request.user.is_authenticated else None,
+                notes=notes or 'Order received from franchise',
             )
 
             # Authoritative notification to Admin and Super Admin
@@ -1323,7 +1403,7 @@ class DealerStockRequestFulfillSingleAPIView(views.APIView):
             return Response({'success': False, 'message': 'Only plant admins can fulfill stock requests.'}, status=status.HTTP_403_FORBIDDEN)
 
         stock_req = get_object_or_404(DealerStockRequest, pk=pk)
-        auto_receive = request.data.get('auto_receive', True)
+        auto_receive = bool(request.data.get('auto_receive', False))
         try:
             fulfilled = fulfill_dealer_stock_request_atomic(stock_req, actor=user, auto_receive=auto_receive)
             try:
@@ -1352,7 +1432,7 @@ class DealerStockRequestFulfillAllAPIView(views.APIView):
         if hasattr(user, 'profile') and user.profile.role == 'franchise':
             return Response({'success': False, 'message': 'Only plant admins can fulfill stock requests.'}, status=status.HTTP_403_FORBIDDEN)
 
-        auto_receive = request.data.get('auto_receive', True)
+        auto_receive = bool(request.data.get('auto_receive', False))
         try:
             results = fulfill_all_pending_dealer_stock_requests(actor=user, auto_receive=auto_receive)
             success_count = sum(1 for r in results if r.get('success'))
@@ -1366,6 +1446,72 @@ class DealerStockRequestFulfillAllAPIView(views.APIView):
         except Exception as e:
             logger.exception("Error executing fulfill-all dealer stock requests: %s", str(e))
             return Response({'success': False, 'error': str(e), 'message': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class DealerStockRequestStatusUpdateAPIView(views.APIView):
+    """
+    GET / PATCH / POST /api/inventory/dealer-stock-requests/<pk>/status/
+    Retrieves complete order status history timeline OR transitions a DealerStockRequest
+    through all 10+ supported lifecycle stages cleanly.
+    """
+    def get_permissions(self):
+        if self.request.method == 'GET':
+            return [permissions.IsAuthenticated()]
+        return [IsStockManagerOrAdmin()]
+
+    def get(self, request, pk):
+        stock_req = get_object_or_404(
+            DealerStockRequest.objects.select_related('dealer', 'product').prefetch_related('status_history__changed_by'),
+            pk=pk,
+        )
+        if hasattr(request.user, 'profile') and request.user.profile.role == 'franchise':
+            dealer = getattr(request.user, 'franchise_profile', None)
+            if not dealer or stock_req.dealer_id != dealer.id:
+                return Response({'success': False, 'message': 'Permission denied.'}, status=status.HTTP_403_FORBIDDEN)
+        return Response({
+            'success': True,
+            'request_number': stock_req.request_number,
+            'current_status': stock_req.status,
+            'status_label': stock_req.get_status_display(),
+            'status_choices': [{'code': c, 'label': lbl} for c, lbl in DealerStockRequest.STATUS_CHOICES],
+            'history': DealerStockRequestStatusHistorySerializer(stock_req.status_history.all(), many=True).data,
+        })
+
+    def patch(self, request, pk):
+        if hasattr(request.user, 'profile') and request.user.profile.role == 'franchise':
+            return Response({'success': False, 'message': 'Only admins or plant managers can update order workflow status.'}, status=status.HTTP_403_FORBIDDEN)
+        stock_req = get_object_or_404(DealerStockRequest, pk=pk)
+        new_status = request.data.get('status') or request.data.get('new_status')
+        if not new_status:
+            return Response({'success': False, 'message': 'Target status is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        notes = str(request.data.get('notes') or request.data.get('admin_notes') or '').strip()
+        reason = str(request.data.get('reason') or '').strip()
+        try:
+            updated = update_dealer_stock_request_status_atomic(
+                stock_request=stock_req,
+                new_status=new_status,
+                actor=request.user,
+                notes=notes,
+                reason=reason,
+            )
+            try:
+                from accounts.fcm_services import notify_stock_request_status
+                notify_stock_request_status(updated, updated.status, actor_name=request.user.get_full_name() or request.user.username)
+            except Exception:
+                pass
+            updated.refresh_from_db()
+            serialized = DealerStockRequestSerializer(updated).data
+            return Response({
+                'success': True,
+                'message': f"Order {updated.request_number} updated to {updated.get_status_display()}.",
+                'stock_request': serialized,
+                'data': serialized,
+            })
+        except Exception as e:
+            return Response({'success': False, 'error': str(e), 'message': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def post(self, request, pk):
+        return self.patch(request, pk)
 
 
 class InventoryLedgerListAPIView(generics.ListAPIView):

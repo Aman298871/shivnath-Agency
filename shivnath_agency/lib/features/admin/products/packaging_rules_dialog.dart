@@ -485,6 +485,8 @@ class _PackagingRulesDialogState extends State<PackagingRulesDialog> with Single
                         children: [
                           TabBar(
                             controller: _tabController,
+                            isScrollable: true,
+                            tabAlignment: TabAlignment.start,
                             labelColor: const Color(0xFF0284C7),
                             unselectedLabelColor: const Color(0xFF64748B),
                             indicatorColor: const Color(0xFF0284C7),

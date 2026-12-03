@@ -10,13 +10,16 @@ from products.models import Product, ProductionRecipeBOM
 from inventory.models import (
     RawMaterial,
     ProductionBatch,
+    ProductionBatchComponentCost,
+    ProductionBatchPriceAuditLog,
     DealerStockBatch,
     DealerStockRequest,
     DealerStockRequestAllocation,
+    DealerStockRequestStatusHistory,
     InventoryTransactionLedger,
 )
 from orders.models import Order, OrderItem, OrderItemBatchReservation
-from billing.models import Invoice, CompanyBillingProfile, DealerCreditProfile
+from billing.models import Invoice, CompanyBillingProfile, DealerCreditProfile, FranchiseLedgerEntry
 
 
 def _coerce_date(value, default=None):
@@ -78,6 +81,190 @@ def record_raw_material_purchase_receipt(purchase_order, actor=None):
 
 
 @transaction.atomic
+def apply_custom_batch_pricing_atomic(batch, data, actor=None, is_initial=False):
+    """
+    Applies or updates per-batch component-wise costing, additional charges, margin,
+    and optional GST (respecting centralized GST configuration) WITHOUT altering
+    global RawMaterial or Product catalog prices. Records ProductionBatchPriceAuditLog.
+    """
+    from billing.tax_calculator import get_active_gst_config
+
+    qty = Decimal(str(batch.quantity_produced_units or 0))
+    old_summary = {
+        'unit_production_cost': float(batch.unit_production_cost or 0),
+        'additional_charges': float(batch.additional_charges or 0),
+        'per_unit_additional_charges': float(batch.per_unit_additional_charges or 0),
+        'margin_type': batch.margin_type,
+        'margin_value': float(batch.margin_value or 0),
+        'selling_price_per_unit': float(batch.selling_price_per_unit or 0),
+        'total_order_amount': float(batch.total_order_amount or 0),
+        'gst_rate': float(batch.gst_rate or 0),
+        'gst_amount': float(batch.gst_amount or 0),
+        'final_order_amount': float(batch.final_order_amount or 0),
+        'amount_received': float(batch.amount_received or 0),
+        'components': [
+            {
+                'component_name': c.component_name,
+                'quantity_per_unit': float(c.quantity_per_unit),
+                'unit_price': float(c.unit_price),
+                'cost_per_unit': float(c.cost_per_unit),
+                'total_component_cost': float(c.total_component_cost),
+            }
+            for c in batch.component_costs.all()
+        ],
+    }
+
+    components = data.get('component_costs')
+    if components is None:
+        components = data.get('components')
+    if isinstance(components, list):
+        batch.component_costs.all().delete()
+        unit_comp_sum = Decimal('0.0000')
+        for item in components:
+            if not isinstance(item, dict):
+                continue
+            cname = str(item.get('component_name') or item.get('name') or '').strip()
+            if not cname:
+                continue
+            qpu = Decimal(str(item.get('quantity_per_unit') if item.get('quantity_per_unit') is not None else '1'))
+            uprice = Decimal(str(item.get('unit_price') if item.get('unit_price') is not None else '0'))
+            cpu = (qpu * uprice).quantize(Decimal('0.0001'))
+            tot_c = (cpu * qty).quantize(Decimal('0.01'))
+            rm_id = item.get('raw_material') or item.get('raw_material_id')
+            rm_obj = RawMaterial.objects.filter(id=rm_id).first() if rm_id else None
+            ProductionBatchComponentCost.objects.create(
+                batch=batch,
+                component_name=cname,
+                raw_material=rm_obj,
+                quantity_per_unit=qpu,
+                unit_price=uprice,
+                cost_per_unit=cpu,
+                total_component_cost=tot_c,
+                remarks=str(item.get('remarks') or '').strip(),
+            )
+            unit_comp_sum += cpu
+        batch.unit_production_cost = unit_comp_sum.quantize(Decimal('0.01'))
+    else:
+        existing_comps = list(batch.component_costs.all())
+        if existing_comps:
+            batch.unit_production_cost = sum(
+                (Decimal(str(c.cost_per_unit)) for c in existing_comps),
+                Decimal('0.0000'),
+            ).quantize(Decimal('0.01'))
+
+    base_unit_cost = Decimal(str(batch.unit_production_cost or '0.00'))
+
+    if 'additional_charges' in data and data.get('additional_charges') is not None:
+        batch.additional_charges = Decimal(str(data.get('additional_charges') or '0.00')).quantize(Decimal('0.01'))
+    if 'per_unit_additional_charges' in data and data.get('per_unit_additional_charges') is not None:
+        batch.per_unit_additional_charges = Decimal(str(data.get('per_unit_additional_charges') or '0.00')).quantize(Decimal('0.01'))
+
+    m_type = str(data.get('margin_type') or batch.margin_type or 'NONE').upper().strip()
+    if m_type not in ['NONE', 'PERCENT', 'FLAT_PER_UNIT']:
+        m_type = 'NONE'
+    batch.margin_type = m_type
+
+    if 'margin_value' in data and data.get('margin_value') is not None:
+        batch.margin_value = Decimal(str(data.get('margin_value') or '0.00')).quantize(Decimal('0.01'))
+
+    batch_charge_per_unit = (Decimal(str(batch.additional_charges or '0.00')) / qty) if qty > Decimal('0') else Decimal('0.00')
+    effective_unit_cost = base_unit_cost + Decimal(str(batch.per_unit_additional_charges or '0.00')) + batch_charge_per_unit
+
+    if data.get('selling_price_per_unit') not in (None, '') and bool(data.get('override_selling_price', False)):
+        selling_per_unit = Decimal(str(data.get('selling_price_per_unit'))).quantize(Decimal('0.01'))
+    else:
+        mv = Decimal(str(batch.margin_value or '0.00'))
+        if m_type == 'PERCENT':
+            selling_per_unit = (effective_unit_cost * (Decimal('1.00') + (mv / Decimal('100.00')))).quantize(Decimal('0.01'))
+        elif m_type == 'FLAT_PER_UNIT':
+            selling_per_unit = (effective_unit_cost + mv).quantize(Decimal('0.01'))
+        else:
+            selling_per_unit = effective_unit_cost.quantize(Decimal('0.01'))
+
+    batch.selling_price_per_unit = selling_per_unit
+    batch.total_order_amount = (selling_per_unit * qty).quantize(Decimal('0.01'))
+
+    if 'discount_amount' in data and data.get('discount_amount') is not None:
+        batch.discount_amount = Decimal(str(data.get('discount_amount') or '0.00')).quantize(Decimal('0.01'))
+
+    for str_field in [
+        'client_name', 'client_contact', 'bottle_specification', 'cap_specification',
+        'label_requirement', 'printing_requirement', 'packaging_requirement',
+        'branding_requirement', 'special_instructions', 'custom_workflow_status',
+    ]:
+        if str_field in data and data.get(str_field) is not None:
+            setattr(batch, str_field, str(data.get(str_field)).strip())
+
+    taxable_amount = max(Decimal('0.00'), batch.total_order_amount - Decimal(str(batch.discount_amount or '0.00')))
+
+    apply_gst_flag = data.get('apply_gst', True)
+    if isinstance(apply_gst_flag, str):
+        apply_gst_flag = apply_gst_flag.lower() in ['1', 'true', 'yes']
+
+    gst_cfg = get_active_gst_config()
+    if not apply_gst_flag or not gst_cfg['gst_enabled']:
+        eff_gst_rate = Decimal('0.00')
+    elif data.get('gst_rate') not in (None, ''):
+        eff_gst_rate = Decimal(str(data.get('gst_rate'))).quantize(Decimal('0.01'))
+    else:
+        eff_gst_rate = gst_cfg['gst_rate']
+
+    batch.gst_rate = eff_gst_rate
+    batch.gst_amount = ((taxable_amount * eff_gst_rate) / Decimal('100.00')).quantize(Decimal('0.01'))
+    batch.final_order_amount = (taxable_amount + batch.gst_amount).quantize(Decimal('0.01'))
+
+    if 'amount_received' in data and data.get('amount_received') is not None:
+        batch.amount_received = Decimal(str(data.get('amount_received') or '0.00')).quantize(Decimal('0.01'))
+
+    batch.is_custom_batch = bool(
+        isinstance(components, list)
+        or batch.component_costs.exists()
+        or data.get('is_custom_batch')
+        or batch.client_name
+        or batch.linked_order_id
+        or batch.additional_charges > Decimal('0.00')
+        or batch.per_unit_additional_charges > Decimal('0.00')
+        or batch.margin_value > Decimal('0.00')
+    )
+    batch.save()
+
+    new_summary = {
+        'unit_production_cost': float(batch.unit_production_cost or 0),
+        'additional_charges': float(batch.additional_charges or 0),
+        'per_unit_additional_charges': float(batch.per_unit_additional_charges or 0),
+        'margin_type': batch.margin_type,
+        'margin_value': float(batch.margin_value or 0),
+        'selling_price_per_unit': float(batch.selling_price_per_unit or 0),
+        'total_order_amount': float(batch.total_order_amount or 0),
+        'gst_rate': float(batch.gst_rate or 0),
+        'gst_amount': float(batch.gst_amount or 0),
+        'final_order_amount': float(batch.final_order_amount or 0),
+        'amount_received': float(batch.amount_received or 0),
+        'components': [
+            {
+                'component_name': c.component_name,
+                'quantity_per_unit': float(c.quantity_per_unit),
+                'unit_price': float(c.unit_price),
+                'cost_per_unit': float(c.cost_per_unit),
+                'total_component_cost': float(c.total_component_cost),
+            }
+            for c in batch.component_costs.all()
+        ],
+    }
+
+    if batch.is_custom_batch:
+        ProductionBatchPriceAuditLog.objects.create(
+            batch=batch,
+            changed_by=actor if getattr(actor, 'is_authenticated', False) else None,
+            action='CUSTOM_PRICING_CREATED' if is_initial else 'CUSTOM_PRICING_UPDATED',
+            old_summary={} if is_initial else old_summary,
+            new_summary=new_summary,
+            notes=str(data.get('pricing_notes') or data.get('notes') or '').strip(),
+        )
+    return batch
+
+
+@transaction.atomic
 def create_production_batch_atomic(
     product_id,
     quantity_produced_units,
@@ -90,6 +277,8 @@ def create_production_batch_atomic(
     label_requirement=None,
     printing_requirement=None,
     branding_requirement=None,
+    component_costs=None,
+    custom_pricing=None,
     actor=None
 ):
     """
@@ -163,13 +352,14 @@ def create_production_batch_atomic(
         recipe_bom = None
         bom_items = []
 
-    if not recipe_bom or not bom_items:
+    has_custom_components = isinstance(component_costs, list) and len(component_costs) > 0
+    if (not recipe_bom or not bom_items) and not has_custom_components:
         raise ValidationError(
             f"BOM is not configured for this product ({product.name} — SKU: {product.sku}). "
-            "Please configure the Bill of Materials recipe before manufacturing."
+            "Please configure the Bill of Materials recipe or provide custom component costs before manufacturing."
         )
 
-    # 1. Check raw material stock sufficiency with row locks
+    # 1. Check raw material stock sufficiency with row locks (when BOM is configured)
     qty_decimal = Decimal(quantity_produced_units)
     for bom_item in bom_items:
         required_qty = bom_item.quantity_required_per_unit * qty_decimal
@@ -248,6 +438,18 @@ def create_production_batch_atomic(
         actor=actor,
         notes=f"Manufactured {quantity_produced_units} units of {product.name} (SKU: {product.sku}, Client: {resolved_client_name or 'General'})"
     )
+
+    if has_custom_components or (isinstance(custom_pricing, dict) and (
+        custom_pricing.get('is_custom_batch')
+        or custom_pricing.get('additional_charges')
+        or custom_pricing.get('per_unit_additional_charges')
+        or custom_pricing.get('margin_value')
+        or custom_pricing.get('margin_type') in ['PERCENT', 'FLAT_PER_UNIT']
+    )):
+        pricing_payload = dict(custom_pricing or {})
+        if has_custom_components:
+            pricing_payload['component_costs'] = component_costs
+        apply_custom_batch_pricing_atomic(batch, pricing_payload, actor=actor, is_initial=True)
 
     return batch
 
@@ -616,6 +818,7 @@ def allocate_and_dispatch_stock_request_atomic(stock_request, allocations_list, 
             notes=f"Dispatched to dealer {stock_request.dealer.business_name}"
         )
 
+    old_status = stock_request.status
     stock_request.dispatched_quantity += total_dispatched
     stock_request.dispatched_by = actor
     if stock_request.dispatched_quantity >= stock_request.requested_quantity:
@@ -624,32 +827,100 @@ def allocate_and_dispatch_stock_request_atomic(stock_request, allocations_list, 
         stock_request.status = 'PARTIALLY_FULFILLED'
     stock_request.save()
 
-    # Generate Wholesale Purchase Invoice
-    billing_profile = CompanyBillingProfile.objects.filter(is_configured=True).first()
+    DealerStockRequestStatusHistory.objects.create(
+        stock_request=stock_request,
+        old_status=old_status,
+        new_status=stock_request.status,
+        changed_by=actor if getattr(actor, 'is_authenticated', False) else None,
+        notes=f"Allocated and dispatched {total_dispatched} units from central plant.",
+    )
+
+    # Generate Wholesale Purchase Invoice via centralized GST calculator
+    from billing.tax_calculator import (
+        get_active_gst_config,
+        resolve_is_intra_state,
+        calculate_order_tax_and_totals,
+    )
+    gst_cfg = get_active_gst_config()
+    billing_profile = gst_cfg['profile']
     unit_transfer_price = Decimal(str(stock_request.product.dealer_transfer_price or '0.00'))
-    subtotal = Decimal(total_dispatched) * unit_transfer_price
-    cgst_rate = Decimal(str(billing_profile.cgst_rate)) if billing_profile and billing_profile.cgst_rate is not None else Decimal('9.00')
-    sgst_rate = Decimal(str(billing_profile.sgst_rate)) if billing_profile and billing_profile.sgst_rate is not None else Decimal('9.00')
-    cgst_amt = (subtotal * cgst_rate) / Decimal('100.00')
-    sgst_amt = (subtotal * sgst_rate) / Decimal('100.00')
-    grand_total = subtotal + cgst_amt + sgst_amt
+    subtotal = (Decimal(total_dispatched) * unit_transfer_price).quantize(Decimal('0.01'))
+    buyer_state = (
+        getattr(stock_request.dealer, 'fssai_state', '')
+        or getattr(getattr(getattr(stock_request.dealer, 'user', None), 'profile', None), 'state', '')
+        or ''
+    )
+    buyer_gstin = getattr(stock_request.dealer, 'gst_number', '') or ''
+    is_intra = resolve_is_intra_state(billing_profile, buyer_state=buyer_state, buyer_gstin=buyer_gstin)
+
+    tax_calc = calculate_order_tax_and_totals(
+        subtotal=subtotal,
+        is_intra_state=is_intra,
+        gst_rate=gst_cfg['gst_rate'],
+        is_price_inclusive_gst=False,
+        is_delivery_taxable=False,
+        round_off_enabled=gst_cfg['round_off_enabled'],
+        gst_enabled=gst_cfg['gst_enabled'],
+    )
+
+    cgst_amt = tax_calc['cgst_amount']
+    sgst_amt = tax_calc['sgst_amount']
+    igst_amt = tax_calc['igst_amount']
+    round_off_amt = tax_calc['round_off_amount']
+    grand_total = tax_calc['grand_total']
 
     inv_count = Invoice.objects.count() + 1
     prefix = billing_profile.invoice_prefix if billing_profile else 'SHV/2026/'
     inv_number = f"{prefix}WHL-{inv_count:04d}"
 
+    snapshot = {
+        'wholesale_dispatch': True,
+        'stock_request_id': stock_request.id,
+        'request_code': getattr(stock_request, 'request_number', f'DSR-{stock_request.id}'),
+        'product_name': stock_request.product.name,
+        'dispatched_quantity': total_dispatched,
+        'unit_transfer_price': float(unit_transfer_price),
+        'gst_rate': float(tax_calc['gst_rate']),
+        'cgst_rate': float(tax_calc['cgst_rate']),
+        'sgst_rate': float(tax_calc['sgst_rate']),
+        'igst_rate': float(tax_calc['igst_rate']),
+        'cgst_amount': float(cgst_amt),
+        'sgst_amount': float(sgst_amt),
+        'igst_amount': float(igst_amt),
+        'round_off_amount': float(round_off_amt),
+        'is_intra_state': is_intra,
+        'place_of_supply': buyer_state or (billing_profile.state_name if billing_profile else 'Chhattisgarh'),
+    }
+
     invoice = Invoice.objects.create(
         invoice_number=inv_number,
+        dealer=stock_request.dealer,
         stock_request=stock_request,
         invoice_type='DEALER_PURCHASE_INVOICE',
         billed_to_name=stock_request.dealer.business_name,
-        billed_to_gstin=stock_request.dealer.gst_number,
+        billed_to_gstin=buyer_gstin,
         billed_to_address=stock_request.dealer.address,
         subtotal=subtotal,
+        taxable_amount=tax_calc['taxable_amount'],
+        tax_rate=tax_calc['gst_rate'],
+        cgst_rate=tax_calc['cgst_rate'],
+        sgst_rate=tax_calc['sgst_rate'],
+        igst_rate=tax_calc['igst_rate'],
         cgst_amount=cgst_amt,
         sgst_amount=sgst_amt,
+        igst_amount=igst_amt,
+        round_off_amount=round_off_amt,
         grand_total=grand_total,
         amount_paid=Decimal('0.00'),
+        is_gst_invoice=tax_calc['gst_rate'] > Decimal('0.00'),
+        place_of_supply=buyer_state or (billing_profile.state_name if billing_profile else 'Chhattisgarh'),
+        due_date=(
+            timezone.now().date()
+            + datetime.timedelta(
+                days=int(getattr(DealerCreditProfile.objects.filter(dealer=stock_request.dealer).first(), 'payment_terms_days', 30) or 30)
+            )
+        ),
+        financial_snapshot=snapshot,
         status='UNPAID'
     )
 
@@ -663,14 +934,28 @@ def allocate_and_dispatch_stock_request_atomic(stock_request, allocations_list, 
     if limit > Decimal('0.00') and (current_out + grand_total) > limit:
         raise ValidationError(
             f"Credit limit exceeded for {stock_request.dealer.business_name}. "
-            f"Limit: ₹{limit}, Outstanding: ₹{current_out}, "
-            f"Dispatch Grand Total: ₹{grand_total}."
+            f"Limit: Rs.{limit}, Outstanding: Rs.{current_out}, "
+            f"Dispatch Grand Total: Rs.{grand_total}."
         )
 
     credit_profile.current_outstanding = current_out + grand_total
     if limit > Decimal('0.00') and credit_profile.current_outstanding > limit:
         credit_profile.credit_status = 'PAYMENT_DUE'
     credit_profile.save()
+
+    FranchiseLedgerEntry.objects.create(
+        dealer=stock_request.dealer,
+        entry_date=timezone.now(),
+        entry_type='DEBIT_INVOICE',
+        reference_type='INVOICE',
+        reference_id=invoice.id,
+        document_number=invoice.invoice_number,
+        description=f"Wholesale Stock Purchase: {stock_request.product.name} ({total_dispatched} units)",
+        debit_amount=grand_total,
+        credit_amount=Decimal('0.00'),
+        running_balance=credit_profile.current_outstanding,
+        created_by=actor if getattr(actor, 'is_authenticated', False) else None,
+    )
 
     return stock_request, invoice
 
@@ -2085,6 +2370,136 @@ def sync_daily_business_report(target_date=None):
         }
     )
     return report
+
+
+@transaction.atomic
+def update_dealer_stock_request_status_atomic(stock_request, new_status, actor=None, notes='', reason=''):
+    """
+    Transitions a DealerStockRequest through the complete 10+ stage order lifecycle:
+    REQUESTED, UNDER_REVIEW, APPROVED, PRODUCTION_PENDING, PRODUCTION_IN_PROGRESS,
+    PRODUCTION_COMPLETED, PREPARED, READY_FOR_DISPATCH, DISPATCHED, RECEIVED/COMPLETED,
+    ON_HOLD, REJECTED, CANCELLED.
+    Guarantees single-deduction stock integrity (allocates/dispatches plant batches
+    once when transitioning to DISPATCHED if not already dispatched, and NEVER auto-marks
+    Delivered on Dispatch).
+    """
+    stock_req = DealerStockRequest.objects.select_for_update().get(id=stock_request.id)
+    normalized = str(new_status or '').strip().upper().replace(' ', '_')
+    alias_map = {
+        'ORDER_RECEIVED': 'REQUESTED',
+        'UNDER_REVIEW': 'UNDER_REVIEW',
+        'APPROVED_BY_ADMIN': 'APPROVED',
+        'PRODUCTION_PENDING': 'PRODUCTION_PENDING',
+        'PRODUCTION_IN_PROGRESS': 'PRODUCTION_IN_PROGRESS',
+        'PRODUCTION_COMPLETED': 'PRODUCTION_COMPLETED',
+        'READY_FOR_DISPATCH': 'READY_FOR_DISPATCH',
+        'DISPATCHED': 'DISPATCHED',
+        'DELIVERED': 'RECEIVED',
+        'RECEIVED': 'RECEIVED',
+        'COMPLETED': 'COMPLETED',
+        'ON_HOLD': 'ON_HOLD',
+        'REJECTED': 'REJECTED',
+        'CANCELLED': 'CANCELLED',
+        'CANCELED': 'CANCELLED',
+    }
+    target_status = alias_map.get(normalized, normalized)
+    valid_codes = dict(DealerStockRequest.STATUS_CHOICES)
+    if target_status not in valid_codes:
+        raise ValidationError(f"Unsupported dealer order status: '{new_status}'.")
+
+    old_status = stock_req.status
+
+    # Guard against editing terminal states unexpectedly
+    if old_status in ['CANCELLED', 'REJECTED'] and target_status not in [old_status, 'REQUESTED', 'UNDER_REVIEW']:
+        raise ValidationError(f"Cannot transition order {stock_req.request_number} out of {old_status} directly to {target_status}.")
+
+    if target_status == 'APPROVED' and (stock_req.approved_quantity or 0) == 0:
+        stock_req.approved_quantity = stock_req.requested_quantity
+    elif target_status == 'READY_FOR_DISPATCH' and (stock_req.prepared_quantity or 0) == 0:
+        stock_req.prepared_quantity = stock_req.requested_quantity
+
+    if target_status == 'DISPATCHED':
+        # Only dispatch & deduct central plant stock once!
+        if (stock_req.dispatched_quantity or 0) == 0:
+            needed_qty = stock_req.requested_quantity
+            today = timezone.now().date()
+            batches = ProductionBatch.objects.select_for_update().filter(
+                product=stock_req.product,
+                status='ACTIVE',
+                quantity_remaining_company__gt=0,
+                expiry_date__gt=today,
+            ).order_by('expiry_date', 'manufacture_date')
+
+            allocations_data = []
+            accumulated = 0
+            for b in batches:
+                avail = b.available_quantity
+                if avail <= 0:
+                    continue
+                take = min(avail, needed_qty - accumulated)
+                allocations_data.append({'batch_id': b.id, 'quantity': take})
+                accumulated += take
+                if accumulated >= needed_qty:
+                    break
+
+            if accumulated < needed_qty:
+                total_avail = sum(b.available_quantity for b in batches)
+                raise ValidationError(
+                    f"Insufficient central plant stock for {stock_req.product.name} to mark Dispatched. "
+                    f"Available: {total_avail}, Required: {needed_qty}."
+                )
+
+            stock_req, _inv = allocate_and_dispatch_stock_request_atomic(
+                stock_request=stock_req,
+                allocations_list=allocations_data,
+                actor=actor,
+            )
+            # allocate_and_dispatch_stock_request_atomic already sets DISPATCHED & creates history
+            if notes or reason:
+                last_hist = stock_req.status_history.first()
+                if last_hist:
+                    last_hist.notes = notes or last_hist.notes
+                    last_hist.reason = reason or last_hist.reason
+                    last_hist.save(update_fields=['notes', 'reason'])
+            if notes:
+                stock_req.admin_notes = notes
+                stock_req.save(update_fields=['admin_notes'])
+            return stock_req
+
+    elif target_status in ['RECEIVED', 'COMPLETED']:
+        if (stock_req.dispatched_quantity or 0) <= 0:
+            raise ValidationError("Order must be dispatched before marking Delivered / Received.")
+        if (stock_req.received_quantity or 0) == 0 and stock_req.allocations.exists():
+            receipt_items = [
+                {
+                    'allocation_id': alloc.id,
+                    'received_quantity': alloc.dispatched_quantity,
+                    'damaged_quantity': 0,
+                }
+                for alloc in stock_req.allocations.all()
+            ]
+            stock_req = receive_stock_request_atomic(stock_req, receipt_items, actor=actor)
+            if target_status == 'COMPLETED' and stock_req.status != 'COMPLETED':
+                stock_req.status = 'COMPLETED'
+                stock_req.save(update_fields=['status'])
+
+    stock_req.status = target_status
+    if notes:
+        stock_req.admin_notes = notes
+    if target_status in ['RECEIVED', 'COMPLETED'] and not stock_req.received_at:
+        stock_req.received_at = timezone.now()
+    stock_req.save()
+
+    DealerStockRequestStatusHistory.objects.create(
+        stock_request=stock_req,
+        old_status=old_status,
+        new_status=target_status,
+        changed_by=actor if getattr(actor, 'is_authenticated', False) else None,
+        notes=notes or f"Status updated from {old_status} to {target_status}",
+        reason=reason or '',
+    )
+    return stock_req
+
 
 
 

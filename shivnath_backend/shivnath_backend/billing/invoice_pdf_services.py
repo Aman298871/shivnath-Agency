@@ -265,7 +265,7 @@ def generate_thermal_invoice_html(invoice, width='80mm', paper_width_mm=None):
                 'packaging_display': pkg_disp,
                 'unit_price': float(it.get('unit_price', 0.0)),
                 'total_price': float(it.get('total_price', 0.0)),
-                'gst_percent': float(it.get('gst_rate', 18.0) or 18.0),
+                'gst_percent': float(it['gst_rate']) if it.get('gst_rate') is not None else float(getattr(invoice, 'tax_rate', 0.0) or 0.0),
             })
     elif order:
         for it in order.items.select_related('product').all():
@@ -283,7 +283,7 @@ def generate_thermal_invoice_html(invoice, width='80mm', paper_width_mm=None):
                 'packaging_display': pkg_disp,
                 'unit_price': float(it.unit_price),
                 'total_price': float(it.total_price),
-                'gst_percent': float(getattr(it.product, 'gst', 18) if it.product else 18),
+                'gst_percent': float(it.product.gst) if (it.product and getattr(it.product, 'gst', None) is not None) else float(getattr(invoice, 'tax_rate', 0.0) or 0.0),
             })
 
     if not items:
@@ -294,7 +294,7 @@ def generate_thermal_invoice_html(invoice, width='80mm', paper_width_mm=None):
             'uom': 'Units',
             'unit_price': float(invoice.subtotal),
             'total_price': float(invoice.subtotal),
-            'gst_percent': 18.0,
+            'gst_percent': float(getattr(invoice, 'tax_rate', 0.0) or 0.0),
         })
 
     subtotal = float(invoice.subtotal)
@@ -330,10 +330,11 @@ def generate_thermal_invoice_html(invoice, width='80mm', paper_width_mm=None):
 
     gst_section = ""
     snapshot = invoice.financial_snapshot or {}
-    gst_rate = float(snapshot.get('gst_rate') or getattr(invoice, 'tax_rate', None) or 18.0)
-    cgst_rate = float(snapshot.get('cgst_rate') or (gst_rate / 2.0))
-    sgst_rate = float(snapshot.get('sgst_rate') or (gst_rate / 2.0))
-    igst_rate = float(snapshot.get('igst_rate') or gst_rate)
+    inv_tax_rate = getattr(invoice, 'tax_rate', None)
+    gst_rate = float(snapshot['gst_rate']) if snapshot.get('gst_rate') is not None else (float(inv_tax_rate) if inv_tax_rate is not None else 0.0)
+    cgst_rate = float(snapshot['cgst_rate']) if snapshot.get('cgst_rate') is not None else (float(getattr(invoice, 'cgst_rate', 0) or 0) or (gst_rate / 2.0))
+    sgst_rate = float(snapshot['sgst_rate']) if snapshot.get('sgst_rate') is not None else (float(getattr(invoice, 'sgst_rate', 0) or 0) or (gst_rate / 2.0))
+    igst_rate = float(snapshot['igst_rate']) if snapshot.get('igst_rate') is not None else (float(getattr(invoice, 'igst_rate', 0) or 0) or gst_rate)
 
     if total_tax > 0:
         if igst > 0:
@@ -888,10 +889,11 @@ def generate_pure_pdf_document(invoice):
     if points_disc > 0:
         add_total_line("Reward Points Discount:", f"-Rs. {points_disc:.2f}")
 
-    gst_rate = float(snapshot.get('gst_rate') or getattr(invoice, 'tax_rate', None) or 18.0)
-    cgst_rate = float(snapshot.get('cgst_rate') or (gst_rate / 2.0))
-    sgst_rate = float(snapshot.get('sgst_rate') or (gst_rate / 2.0))
-    igst_rate = float(snapshot.get('igst_rate') or gst_rate)
+    inv_tax_rate = getattr(invoice, 'tax_rate', None)
+    gst_rate = float(snapshot['gst_rate']) if snapshot.get('gst_rate') is not None else (float(inv_tax_rate) if inv_tax_rate is not None else 0.0)
+    cgst_rate = float(snapshot['cgst_rate']) if snapshot.get('cgst_rate') is not None else (float(getattr(invoice, 'cgst_rate', 0) or 0) or (gst_rate / 2.0))
+    sgst_rate = float(snapshot['sgst_rate']) if snapshot.get('sgst_rate') is not None else (float(getattr(invoice, 'sgst_rate', 0) or 0) or (gst_rate / 2.0))
+    igst_rate = float(snapshot['igst_rate']) if snapshot.get('igst_rate') is not None else (float(getattr(invoice, 'igst_rate', 0) or 0) or gst_rate)
 
     if total_tax > 0:
         if igst > 0:

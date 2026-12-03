@@ -4,9 +4,19 @@ from django.utils import timezone
 from decimal import Decimal
 import datetime
 
-from billing.models import CompanyBillingProfile, DealerCreditProfile, Invoice, PaymentTransaction
+from billing.models import (
+    CompanyBillingProfile,
+    DealerCreditProfile,
+    Invoice,
+    PaymentTransaction,
+    FranchiseLedgerEntry,
+)
 from orders.models import Order
-from billing.tax_calculator import calculate_order_tax_and_totals
+from billing.tax_calculator import (
+    calculate_order_tax_and_totals,
+    get_active_gst_config,
+    resolve_is_intra_state,
+)
 
 
 @transaction.atomic
@@ -56,25 +66,23 @@ def generate_invoice_for_order(order):
     total_discount = points_discount + promo_discount
 
     # Tax configuration from authoritative CompanyBillingProfile
+    gst_cfg = get_active_gst_config()
+    billing_profile = gst_cfg['profile']
     company_gstin = billing_profile.gstin if billing_profile else ''
     is_gst_req = getattr(order, 'is_gst_requested', False) or bool(getattr(order, 'gstin', ''))
     is_gst = bool(is_gst_req and company_gstin)
 
-    # Place of supply: check customer state vs company state
-    company_state = (billing_profile.state_name if billing_profile and billing_profile.state_name else 'Chhattisgarh').strip().lower()
-    customer_state = (getattr(order, 'gst_state_name', '') or 'Chhattisgarh').strip().lower()
-    is_intra_state = (not customer_state) or (customer_state == company_state)
+    # Place of supply: check customer state / GSTIN vs company state
+    customer_state = (getattr(order, 'gst_state_name', '') or '').strip()
+    customer_gstin = (getattr(order, 'gstin', '') or '').strip()
+    is_intra_state = resolve_is_intra_state(billing_profile, buyer_state=customer_state, buyer_gstin=customer_gstin)
 
-    if billing_profile and billing_profile.default_gst_rate is not None:
-        configured_gst_rate = Decimal(str(billing_profile.default_gst_rate))
-        is_price_inclusive = getattr(billing_profile, 'is_price_inclusive_gst', True)
-        is_delivery_taxable = getattr(billing_profile, 'is_delivery_taxable', False)
-    elif billing_profile and billing_profile.cgst_rate and billing_profile.sgst_rate:
-        configured_gst_rate = Decimal(str(billing_profile.cgst_rate + billing_profile.sgst_rate))
-        is_price_inclusive = getattr(billing_profile, 'is_price_inclusive_gst', True)
-        is_delivery_taxable = getattr(billing_profile, 'is_delivery_taxable', False)
+    if billing_profile:
+        configured_gst_rate = gst_cfg['gst_rate']
+        is_price_inclusive = gst_cfg['is_price_inclusive_gst']
+        is_delivery_taxable = gst_cfg['is_delivery_taxable']
     else:
-        # If no billing profile exists (e.g. unconfigured database or legacy test setups):
+        # Fallback for unconfigured DB / legacy test setups
         configured_gst_rate = Decimal('0.00')
         is_price_inclusive = True
         is_delivery_taxable = False
@@ -101,6 +109,8 @@ def generate_invoice_for_order(order):
         gst_rate=configured_gst_rate,
         is_price_inclusive_gst=is_price_inclusive,
         is_delivery_taxable=is_delivery_taxable,
+        round_off_enabled=gst_cfg['round_off_enabled'],
+        gst_enabled=gst_cfg['gst_enabled'],
     )
 
     cgst_rate = tax_calc['cgst_rate']
@@ -322,6 +332,7 @@ def generate_invoice_for_order(order):
 
     invoice = Invoice.objects.create(
         invoice_number=inv_number,
+        dealer=order.serving_franchise if getattr(order, 'serving_franchise_id', None) else None,
         order=order,
         invoice_type=inv_type,
         billed_to_name=customer_name,
@@ -330,20 +341,24 @@ def generate_invoice_for_order(order):
         subtotal=subtotal,
         delivery_charges=delivery_fee,
         tax_rate=configured_gst_rate,
+        cgst_rate=cgst_rate,
+        sgst_rate=sgst_rate,
+        igst_rate=igst_rate,
         taxable_amount=taxable_subtotal,
         is_price_inclusive_gst=is_price_inclusive,
         is_delivery_taxable=is_delivery_taxable,
         cgst_amount=cgst_amt,
         sgst_amount=sgst_amt,
         igst_amount=igst_amt,
+        round_off_amount=tax_calc.get('round_off_amount', Decimal('0.00')),
         discount_amount=promo_discount,
         points_discount_amount=points_discount,
         wallet_amount_debited=wallet_debited,
         grand_total=grand_total,
         amount_paid=amt_paid,
         is_gst_invoice=is_gst,
-        place_of_supply=customer_state or 'Chhattisgarh',
-        state_code='22' if is_intra_state else getattr(order, 'gstin', '22')[:2],
+        place_of_supply=customer_state or (billing_profile.state_name if billing_profile and billing_profile.state_name else 'Chhattisgarh'),
+        state_code=(billing_profile.state_code if billing_profile and billing_profile.state_code else '22') if is_intra_state else (customer_gstin[:2] if len(customer_gstin) >= 2 else ''),
         financial_snapshot=financial_snapshot,
         status=inv_status
     )
@@ -617,6 +632,20 @@ def record_payment_transaction(invoice_id, amount_paid, payment_method='UPI', re
                 credit_profile.credit_status = 'GOOD_STANDING'
             credit_profile.save()
 
+            FranchiseLedgerEntry.objects.create(
+                dealer=dealer,
+                entry_date=timezone.now(),
+                entry_type='CREDIT_PAYMENT',
+                reference_type='INVOICE',
+                reference_id=invoice.id,
+                document_number=txn.transaction_number,
+                description=f"Payment received ({clean_method}) for {invoice.invoice_number}",
+                debit_amount=Decimal('0.00'),
+                credit_amount=amount_paid_dec,
+                running_balance=credit_profile.current_outstanding,
+                created_by=actor if getattr(actor, 'is_authenticated', False) else None,
+            )
+
             if dealer.user:
                 try:
                     Notification.objects.create(
@@ -751,6 +780,20 @@ def _process_payment_verification(txn_id, action, admin_user, notes=''):
                     credit_profile.credit_status = 'GOOD_STANDING'
                 credit_profile.save()
 
+                FranchiseLedgerEntry.objects.create(
+                    dealer=dealer,
+                    entry_date=timezone.now(),
+                    entry_type='CREDIT_PAYMENT',
+                    reference_type='INVOICE',
+                    reference_id=invoice.id,
+                    document_number=txn.transaction_number,
+                    description=f"Verified Payment ({txn.payment_method}) for {invoice.invoice_number}",
+                    debit_amount=Decimal('0.00'),
+                    credit_amount=amount_paid_dec,
+                    running_balance=credit_profile.current_outstanding,
+                    created_by=admin_user if getattr(admin_user, 'is_authenticated', False) else None,
+                )
+
                 if dealer:
                     try:
                         from accounts.models import FranchiseNotification
@@ -876,7 +919,7 @@ def get_dealer_account_statement(dealer_id, start_date=None, end_date=None):
     for inv in invoices:
         desc = "Stock Purchase Invoice"
         if inv.stock_request and inv.stock_request.product:
-            desc = f"Stock Purchase: {inv.stock_request.product.name} (Qty: {inv.stock_request.quantity_requested})"
+            desc = f"Stock Purchase: {inv.stock_request.product.name} (Qty: {inv.stock_request.requested_quantity})"
         ledger_entries.append({
             'date': inv.issued_at.isoformat() if inv.issued_at else '',
             'type': 'DEBIT_INVOICE',

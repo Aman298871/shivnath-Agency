@@ -391,13 +391,23 @@ class FranchiseProfile(models.Model):
         help_text="Validity / Expiry date of the FSSAI license"
     )
     fssai_verification_status = models.CharField(
-        max_length=30,
+        max_length=40,
         choices=[
+            ('NOT_SUBMITTED', 'Not Submitted'),
             ('PENDING_VERIFICATION', 'Pending Verification'),
-            ('UNDER_VERIFICATION', 'Under Verification'),
+            ('UNDER_REVIEW', 'Under Review'),
             ('VERIFIED', 'Verified'),
-            ('FAILED', 'Failed'),
+            ('INVALID_CERTIFICATE', 'Invalid Certificate'),
             ('EXPIRED', 'Expired'),
+            ('DOCUMENT_UNREADABLE', 'Document Unreadable'),
+            ('BUSINESS_DETAILS_MISMATCH', 'Business Details Mismatch'),
+            ('VERIFICATION_SERVICE_UNAVAILABLE', 'Verification Service Unavailable'),
+            ('CORRECTION_REQUIRED', 'Correction Required'),
+            ('REJECTED', 'Rejected'),
+            ('APPROVED_WITH_EXCEPTION', 'Approved with Exception'),
+            # Legacy compatibility statuses
+            ('UNDER_VERIFICATION', 'Under Verification'),
+            ('FAILED', 'Failed'),
             ('MANUAL_REVIEW_REQUIRED', 'Manual Review Required'),
         ],
         default='PENDING_VERIFICATION',
@@ -431,6 +441,38 @@ class FranchiseProfile(models.Model):
     )
     fssai_verification_attempts = models.PositiveIntegerField(
         default=0
+    )
+    fssai_last_checked_at = models.DateTimeField(
+        null=True,
+        blank=True
+    )
+    fssai_exception_approved = models.BooleanField(
+        default=False,
+        help_text="True only when authorized Admin/Super Admin granted a controlled exception"
+    )
+    fssai_exception_reason = models.TextField(
+        blank=True,
+        default=''
+    )
+    fssai_exception_evidence = models.TextField(
+        blank=True,
+        default=''
+    )
+    fssai_exception_expiry_date = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Optional temporary review/exception expiry date"
+    )
+    fssai_exception_approved_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='fssai_exception_approvals'
+    )
+    fssai_exception_approved_at = models.DateTimeField(
+        null=True,
+        blank=True
     )
 
     security_deposit = models.DecimalField(
@@ -1022,8 +1064,13 @@ class DealerDocument(models.Model):
 
     STATUS_CHOICES = [
         ('PENDING', 'Pending Review'),
+        ('UNDER_REVIEW', 'Under Review'),
         ('VERIFIED', 'Verified / Approved'),
         ('REJECTED', 'Rejected'),
+        ('CORRECTION_REQUIRED', 'Correction Required'),
+        ('EXPIRED', 'Expired'),
+        ('DOCUMENT_UNREADABLE', 'Document Unreadable'),
+        ('APPROVED_WITH_EXCEPTION', 'Approved with Exception'),
     ]
 
     dealer = models.ForeignKey(
@@ -1034,7 +1081,7 @@ class DealerDocument(models.Model):
     document_type = models.CharField(max_length=30, choices=DOCUMENT_TYPES)
     document_number = models.CharField(max_length=100, blank=True, default='')
     document_file = models.FileField(upload_to='dealer_documents/')
-    verification_status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='PENDING')
+    verification_status = models.CharField(max_length=40, choices=STATUS_CHOICES, default='PENDING')
     rejection_reason = models.TextField(blank=True, default='')
     uploaded_by = models.ForeignKey(
         User,
@@ -1107,13 +1154,16 @@ class FSSAIVerificationLog(models.Model):
         on_delete=models.CASCADE,
         related_name='fssai_audit_logs'
     )
-    fssai_number = models.CharField(max_length=14, db_index=True)
-    previous_status = models.CharField(max_length=30)
-    new_status = models.CharField(max_length=30)
+    fssai_number = models.CharField(max_length=14, db_index=True, blank=True, default='')
+    previous_status = models.CharField(max_length=40)
+    new_status = models.CharField(max_length=40)
+    verification_result = models.CharField(max_length=40, blank=True, default='')
     verification_source = models.CharField(max_length=120, default='FoSCoS Portal Manual Review')
     mismatch_reason = models.TextField(blank=True, default='')
+    failure_reason = models.TextField(blank=True, default='')
     official_reference = models.TextField(blank=True, default='')
     notes = models.TextField(blank=True, default='')
+    admin_remarks = models.TextField(blank=True, default='')
     verified_by = models.ForeignKey(
         User,
         null=True,
@@ -1122,6 +1172,8 @@ class FSSAIVerificationLog(models.Model):
         related_name='fssai_verification_logs'
     )
     action_taken = models.CharField(max_length=100)
+    document_version = models.PositiveIntegerField(default=1)
+    raw_provider_response = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

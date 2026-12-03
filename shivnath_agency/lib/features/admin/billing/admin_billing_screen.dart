@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -10,10 +11,12 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/repositories/inventory_repository.dart';
 import '../../../core/services/session_service.dart';
+import '../../../core/services/gst_config_service.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/thermal_bill_preview_modal.dart';
 import '../products/packaging_rules_dialog.dart';
 import 'delivery_pricing_dialog.dart';
+import 'admin_franchise_accounts_screen.dart';
 
 int _asInt(dynamic val) {
   if (val == null) return 0;
@@ -60,6 +63,7 @@ class _AdminBillingScreenState extends State<AdminBillingScreen> {
 
   bool _isLoading = false;
   String? _billingError;
+  double _activeGstRate = 18.0;
 
   Future<void> _loadBackendInvoices() async {
     setState(() {
@@ -67,6 +71,8 @@ class _AdminBillingScreenState extends State<AdminBillingScreen> {
       _billingError = null;
     });
     try {
+      final gstCfg = await GstConfigService().getActiveConfig();
+      _activeGstRate = gstCfg.effectiveGstRate;
       final res = await InventoryRepository().getInvoices();
       List<dynamic>? rawList;
       if (res['success'] == true) {
@@ -82,7 +88,8 @@ class _AdminBillingScreenState extends State<AdminBillingScreen> {
         final mapped = list.map((item) {
           final total = _asInt(item['grand_total'] ?? item['total_amount'] ?? item['total']);
           final paid = _asInt(item['amount_paid'] ?? item['paid']);
-          final subtotal = _asInt(item['subtotal'] ?? (total * 0.82).round());
+          final divisor = 1.0 + (_activeGstRate / 100.0);
+          final subtotal = _asInt(item['subtotal'] ?? item['taxable_amount'] ?? (divisor > 0 ? (total / divisor).round() : total));
           final gst = _asInt(item['cgst_amount'] != null ? (_asInt(item['cgst_amount']) + _asInt(item['sgst_amount'])) : (item['tax_amount'] ?? (total - subtotal)));
           final rawStatus = item['status']?.toString() ?? '';
           String status = 'Unpaid';
@@ -288,6 +295,22 @@ class _AdminBillingScreenState extends State<AdminBillingScreen> {
                 height: 44,
                 child: OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const AdminFranchiseAccountsScreen(),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.account_balance_wallet_outlined, size: 18),
+                  label: const Text('Franchise Accounts'),
+                ),
+              ),
+              SizedBox(
+                height: 44,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
                   onPressed: () => PackagingRulesDialog.show(context),
                   icon: const Icon(Icons.inventory_2_outlined, size: 18),
                   label: const Text('MOQ Rules'),
@@ -318,6 +341,22 @@ class _AdminBillingScreenState extends State<AdminBillingScreen> {
           ),
         ),
 
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 44),
+          ),
+          onPressed: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const AdminFranchiseAccountsScreen(),
+              ),
+            );
+          },
+          icon: const Icon(Icons.account_balance_wallet_outlined),
+          label: const Text('Franchise Accounts'),
+        ),
+        const SizedBox(width: 10),
         OutlinedButton.icon(
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(0, 44),
@@ -1046,10 +1085,17 @@ class _AdminBillingScreenState extends State<AdminBillingScreen> {
   }
 
   Future<void> _createInvoice() async {
+    final cfg = await GstConfigService().getActiveConfig(forceRefresh: true);
+    _activeGstRate = cfg.effectiveGstRate;
+    final gstStr = (cfg.effectiveGstRate == cfg.effectiveGstRate.truncateToDouble())
+        ? cfg.effectiveGstRate.toInt().toString()
+        : cfg.effectiveGstRate.toStringAsFixed(2);
+    if (!mounted) return;
+
     final orderController = TextEditingController();
     final franchiseController = TextEditingController();
     final subtotalController = TextEditingController();
-    final gstController = TextEditingController(text: '18');
+    final gstController = TextEditingController(text: gstStr);
     final creditController = TextEditingController(text: '0');
     final notesController = TextEditingController();
 
@@ -1063,7 +1109,7 @@ class _AdminBillingScreenState extends State<AdminBillingScreen> {
           builder: (context, setDialogState) {
             final subtotal = int.tryParse(subtotalController.text.trim()) ?? 0;
 
-            final gstPercent = double.tryParse(gstController.text.trim()) ?? 18;
+            final gstPercent = double.tryParse(gstController.text.trim()) ?? _activeGstRate;
 
             final creditDays = int.tryParse(creditController.text.trim()) ?? 0;
 
@@ -1367,8 +1413,8 @@ class _AdminBillingScreenState extends State<AdminBillingScreen> {
                                 minimumSize: const Size(0, 44),
                                 maximumSize: const Size(165, 44),
                               ),
-                              onPressed: () {
-                                final subtotal = int.tryParse(
+                              onPressed: () async {
+                                final subtotal = double.tryParse(
                                   subtotalController.text.trim(),
                                 );
 
@@ -1376,7 +1422,7 @@ class _AdminBillingScreenState extends State<AdminBillingScreen> {
                                     double.tryParse(
                                       gstController.text.trim(),
                                     ) ??
-                                    18;
+                                    _activeGstRate;
 
                                 final creditDays =
                                     int.tryParse(
@@ -1384,13 +1430,12 @@ class _AdminBillingScreenState extends State<AdminBillingScreen> {
                                     ) ??
                                     0;
 
-                                if (orderController.text.trim().isEmpty ||
-                                    franchiseController.text.trim().isEmpty ||
+                                if (franchiseController.text.trim().isEmpty ||
                                     subtotal == null ||
                                     subtotal <= 0) {
                                   AppToast.error(
                                     context,
-                                    'Order, franchise and valid subtotal are required.',
+                                    'Franchise/party name and valid subtotal are required.',
                                     title: 'Validation Error',
                                   );
                                   return;
@@ -1414,41 +1459,43 @@ class _AdminBillingScreenState extends State<AdminBillingScreen> {
                                   return;
                                 }
 
-                                final gstAmount = (subtotal * gstPercent / 100)
-                                    .round();
+                                try {
+                                  final token = await SessionService().getAccessToken();
+                                  final res = await http.post(
+                                    Uri.parse('${AppConstants.apiBaseUrl}/api/billing/invoices/'),
+                                    headers: {
+                                      'Content-Type': 'application/json',
+                                      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+                                    },
+                                    body: jsonEncode({
+                                      'billed_to_name': franchiseController.text.trim(),
+                                      if (orderController.text.trim().isNotEmpty) 'order_number': orderController.text.trim(),
+                                      'subtotal': subtotal,
+                                      'gst_percent': gstPercent,
+                                      'credit_days': creditDays,
+                                      'notes': notesController.text.trim(),
+                                    }),
+                                  ).timeout(const Duration(seconds: 12));
 
-                                final total = subtotal + gstAmount;
-
-                                final invoiceDate = DateTime.now();
-
-                                final dueDate = invoiceDate.add(
-                                  Duration(days: creditDays),
-                                );
-
-                                setState(() {
-                                  invoices.insert(0, {
-                                    'invoice':
-                                        'INV-${invoiceDate.year}-${100 + invoices.length + 1}',
-                                    'order': orderController.text.trim(),
-                                    'franchise': franchiseController.text
-                                        .trim(),
-                                    'date': _formatDate(invoiceDate),
-                                    'subtotal': subtotal,
-                                    'gst': gstAmount,
-                                    'gstPercent': gstPercent,
-                                    'total': total,
-                                    'paid': 0,
-                                    'creditDays': creditDays,
-                                    'dueDate': _formatDate(dueDate),
-                                    'status': 'Unpaid',
-                                    'lastReminder': '-',
-                                    'notes': notesController.text.trim(),
-                                  });
-                                });
-
-                                created = true;
-
-                                Navigator.pop(dialogContext);
+                                  if (res.statusCode >= 200 && res.statusCode < 300) {
+                                    created = true;
+                                    if (dialogContext.mounted) Navigator.pop(dialogContext);
+                                    await _loadBackendInvoices();
+                                  } else {
+                                    final body = jsonDecode(res.body);
+                                    if (context.mounted) {
+                                      AppToast.error(
+                                        context,
+                                        (body['message'] ?? body['error'] ?? 'Failed to create invoice').toString(),
+                                        title: 'Error',
+                                      );
+                                    }
+                                  }
+                                } catch (e) {
+                                  if (context.mounted) {
+                                    AppToast.error(context, 'Network error: $e', title: 'Failed');
+                                  }
+                                }
                               },
                               icon: const Icon(Icons.save_outlined, size: 17),
                               label: const Text('Create Invoice'),

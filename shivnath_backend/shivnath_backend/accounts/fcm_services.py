@@ -890,6 +890,25 @@ def notify_stock_request_created(stock_req):
     except Exception as e:
         logger.warning("FCM: AdminNotification create warning: %s", e)
 
+    try:
+        from accounts.models import publish_system_event
+        publish_system_event(
+            event_type='stock_request.created',
+            payload={
+                'request_id': stock_req.id,
+                'request_number': stock_req.request_number,
+                'dealer_id': stock_req.dealer_id,
+                'dealer_name': dealer_name,
+                'sku': sku,
+                'quantity': qty,
+                'message': body,
+            },
+            target_scope='global',
+            franchise_id=stock_req.dealer_id,
+        )
+    except Exception as pse_err:
+        logger.warning("FCM: SystemEvent stock_request.created warning: %s", pse_err)
+
     send_fcm_notification(
         users=all_admins,
         title=title,
@@ -1081,6 +1100,22 @@ def notify_franchise_registered(franchise):
             logger.info("FCM: [NOTIFICATION_CREATED] AdminNotification #%d for Franchise %s", an.id, b_name)
     except Exception as e:
         logger.warning("FCM: AdminNotification create warning: %s", e)
+
+    try:
+        from accounts.models import publish_system_event
+        publish_system_event(
+            event_type='franchise.registered',
+            payload={
+                'franchise_id': franchise.id,
+                'business_name': b_name,
+                'city': city,
+                'message': body,
+            },
+            target_scope='global',
+            franchise_id=franchise.id,
+        )
+    except Exception as pse_err:
+        logger.warning("FCM: SystemEvent franchise.registered warning: %s", pse_err)
 
     send_fcm_notification(
         users=all_admins,

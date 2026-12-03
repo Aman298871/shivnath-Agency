@@ -242,7 +242,7 @@ class _AdminPerformanceScreenState extends State<AdminPerformanceScreen> {
                 crossAxisCount: MediaQuery.of(context).size.width > 700 ? 4 : 2,
                 crossAxisSpacing: 10,
                 mainAxisSpacing: 10,
-                childAspectRatio: 1.6,
+                childAspectRatio: MediaQuery.of(context).size.width > 700 ? 1.6 : 1.25,
                 children: [
                   _kpiCard('Orders Handled', summary['total_orders_handled'] ?? 0, Icons.shopping_bag_outlined, Colors.indigo),
                   _kpiCard('Orders Approved', summary['orders_approved'] ?? 0, Icons.check_circle_outline, Colors.teal),

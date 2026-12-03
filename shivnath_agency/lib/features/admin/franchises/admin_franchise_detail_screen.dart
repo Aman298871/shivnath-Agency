@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/constants/app_constants.dart';
+import '../../../core/services/session_service.dart';
 import '../../../core/repositories/app_repositories.dart';
 import '../../../core/utils/app_toast.dart';
 import '../../../core/widgets/document_preview_dialog.dart';
@@ -35,9 +37,10 @@ class _AdminFranchiseDetailScreenState extends State<AdminFranchiseDetailScreen>
   List<Map<String, dynamic>> _kycDocs = [];
   bool _loadingDocs = false;
 
-  // Credit Profile & Aging
+  // Credit Profile & Aging + Account Ledger
   Map<String, dynamic>? _creditProfile;
   Map<String, dynamic>? _agingReport;
+  Map<String, dynamic>? _accountDetail;
   bool _loadingCredit = false;
 
   @override
@@ -205,6 +208,7 @@ class _AdminFranchiseDetailScreenState extends State<AdminFranchiseDetailScreen>
     try {
       final cpRes = await _inventoryService.getDealerCreditProfile(widget.franchiseId);
       final agRes = await _inventoryService.getDealerAgingReport(widget.franchiseId);
+      final accRes = await _inventoryService.getFranchiseAccountDetail(widget.franchiseId);
       if (!mounted) return;
       setState(() {
         if (cpRes['success'] == true) {
@@ -213,11 +217,125 @@ class _AdminFranchiseDetailScreenState extends State<AdminFranchiseDetailScreen>
         if (agRes['success'] == true) {
           _agingReport = Map<String, dynamic>.from(agRes['data'] ?? agRes);
         }
+        if (accRes['success'] == true) {
+          _accountDetail = Map<String, dynamic>.from(accRes['data'] ?? accRes);
+        }
         _loadingCredit = false;
       });
     } catch (_) {
       if (mounted) setState(() => _loadingCredit = false);
     }
+  }
+
+  Future<void> _exportFranchiseStatement(String fmt) async {
+    final token = await SessionService().getAccessToken();
+    final url =
+        '${AppConstants.apiBaseUrl}/api/billing/franchise-accounts/${widget.franchiseId}/statement/export/?format=$fmt${token != null && token.isNotEmpty ? '&token=$token' : ''}';
+    final uri = Uri.parse(url);
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  Future<void> _showRecordFranchisePaymentDialog() async {
+    final amtCtrl = TextEditingController();
+    final refCtrl = TextEditingController();
+    final notesCtrl = TextEditingController();
+    String mode = 'BANK_TRANSFER';
+    String allocMode = 'AUTO_FIFO';
+    bool submitting = false;
+
+    await showDialog(
+      context: context,
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: const Text('Record Franchise Payment'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: amtCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Amount (₹)', isDense: true),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: mode,
+                  decoration: const InputDecoration(labelText: 'Payment Mode', isDense: true),
+                  items: const [
+                    DropdownMenuItem(value: 'BANK_TRANSFER', child: Text('Bank Transfer (NEFT/RTGS)')),
+                    DropdownMenuItem(value: 'UPI', child: Text('UPI')),
+                    DropdownMenuItem(value: 'CASH', child: Text('Cash')),
+                    DropdownMenuItem(value: 'CHEQUE', child: Text('Cheque')),
+                    DropdownMenuItem(value: 'OTHER', child: Text('Other')),
+                  ],
+                  onChanged: (v) => setDlgState(() => mode = v ?? 'BANK_TRANSFER'),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: allocMode,
+                  decoration: const InputDecoration(labelText: 'Allocation Strategy', isDense: true),
+                  items: const [
+                    DropdownMenuItem(value: 'AUTO_FIFO', child: Text('Auto-FIFO (Oldest Invoices, excess -> Advance)')),
+                    DropdownMenuItem(value: 'ADVANCE', child: Text('Hold as Unallocated Advance Credit')),
+                  ],
+                  onChanged: (v) => setDlgState(() => allocMode = v ?? 'AUTO_FIFO'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: refCtrl,
+                  decoration: const InputDecoration(labelText: 'Reference / UTR #', isDense: true),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: notesCtrl,
+                  decoration: const InputDecoration(labelText: 'Notes', isDense: true),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dlgCtx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: submitting
+                  ? null
+                  : () async {
+                      final amt = double.tryParse(amtCtrl.text.trim()) ?? 0.0;
+                      if (amt <= 0) {
+                        AppToast.error(context, 'Enter a valid amount > 0');
+                        return;
+                      }
+                      setDlgState(() => submitting = true);
+                      final res = await _inventoryService.recordFranchisePayment(
+                        widget.franchiseId,
+                        {
+                          'amount': amt,
+                          'payment_mode': mode,
+                          'allocation_mode': allocMode,
+                          'reference_number': refCtrl.text.trim(),
+                          'remarks': notesCtrl.text.trim(),
+                        },
+                      );
+                      setDlgState(() => submitting = false);
+                      if (!mounted) return;
+                      if (res['success'] == true) {
+                        Navigator.pop(dlgCtx);
+                        AppToast.success(context, res['message']?.toString() ?? 'Payment recorded.');
+                        _loadCreditProfile();
+                      } else {
+                        AppToast.error(context, res['message']?.toString() ?? 'Failed to record payment');
+                      }
+                    },
+              child: const Text('Record Payment'),
+            ),
+          ],
+        ),
+      ),
+    );
+    amtCtrl.dispose();
+    refCtrl.dispose();
+    notesCtrl.dispose();
   }
 
   Future<void> _showEditCreditDialog() async {
@@ -587,6 +705,8 @@ class _AdminFranchiseDetailScreenState extends State<AdminFranchiseDetailScreen>
                 ),
                 child: TabBar(
                   controller: _tabController,
+                  isScrollable: true,
+                  tabAlignment: TabAlignment.start,
                   labelColor: const Color(0xFF0284C7),
                   unselectedLabelColor: const Color(0xFF64748B),
                   indicatorColor: const Color(0xFF0284C7),
@@ -1186,16 +1306,33 @@ class _AdminFranchiseDetailScreenState extends State<AdminFranchiseDetailScreen>
                     ),
                   ],
                 ),
-                ElevatedButton.icon(
-                  onPressed: _showEditCreditDialog,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF0284C7),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  ),
-                  icon: const Icon(Icons.edit, size: 16),
-                  label: const Text('Edit Credit & Terms', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ElevatedButton.icon(
+                      onPressed: _showRecordFranchisePaymentDialog,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF16A34A),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      ),
+                      icon: const Icon(Icons.payments_outlined, size: 16),
+                      label: const Text('Record Payment', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton.icon(
+                      onPressed: _showEditCreditDialog,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF0284C7),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      ),
+                      icon: const Icon(Icons.edit, size: 16),
+                      label: const Text('Edit Credit & Terms', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1282,19 +1419,69 @@ class _AdminFranchiseDetailScreenState extends State<AdminFranchiseDetailScreen>
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
-                    _agingColumn('Current', '₹${aging['current'] ?? '0.00'}', const Color(0xFF16A34A)),
+                    _agingColumn('Current', '₹${aging['current'] ?? _agingReport?['current'] ?? '0.00'}', const Color(0xFF16A34A)),
                     const SizedBox(width: 20),
-                    _agingColumn('1-15 Days', '₹${aging['1_15_days'] ?? '0.00'}', const Color(0xFF0284C7)),
+                    _agingColumn('1-15 Days', '₹${aging['days_1_15'] ?? _agingReport?['days_1_15'] ?? aging['1_15_days'] ?? '0.00'}', const Color(0xFF0284C7)),
                     const SizedBox(width: 20),
-                    _agingColumn('16-30 Days', '₹${aging['16_30_days'] ?? '0.00'}', const Color(0xFFD97706)),
+                    _agingColumn('16-30 Days', '₹${aging['bucket_16_to_30'] ?? _agingReport?['bucket_16_to_30'] ?? aging['days_16_30'] ?? '0.00'}', const Color(0xFFD97706)),
                     const SizedBox(width: 20),
-                    _agingColumn('31-45 Days', '₹${aging['31_45_days'] ?? '0.00'}', Colors.orange),
+                    _agingColumn('31-60 Days', '₹${aging['bucket_31_to_60'] ?? _agingReport?['bucket_31_to_60'] ?? '0.00'}', Colors.orange),
                     const SizedBox(width: 20),
-                    _agingColumn('45+ Days', '₹${aging['45_plus_days'] ?? '0.00'}', Colors.red),
+                    _agingColumn('60+ Days', '₹${aging['bucket_60_plus'] ?? _agingReport?['bucket_60_plus'] ?? '0.00'}', Colors.red),
                   ],
                 ),
               ),
             ),
+
+            const SizedBox(height: 20),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Account Ledger & Statement',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF1E293B)),
+                ),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => _exportFranchiseStatement('csv'),
+                      icon: const Icon(Icons.table_chart_outlined, size: 15),
+                      label: const Text('CSV', style: TextStyle(fontSize: 12)),
+                    ),
+                    ElevatedButton.icon(
+                      onPressed: () => _exportFranchiseStatement('pdf'),
+                      icon: const Icon(Icons.picture_as_pdf_outlined, size: 15),
+                      label: const Text('PDF Statement', style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (_accountDetail != null && _accountDetail!['summary'] is Map)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  'Advance Credit: ₹${(_accountDetail!['summary']['unallocated_advance'] ?? 0)}   •   Total Billed: ₹${(_accountDetail!['summary']['total_billed'] ?? 0)}   •   Total Paid: ₹${(_accountDetail!['summary']['total_paid'] ?? 0)}',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0284C7)),
+                ),
+              ),
+            ...(((_accountDetail?['ledger']?['entries'] as List?) ?? []).reversed.take(15).map((entry) {
+              final e = Map<String, dynamic>.from(entry as Map);
+              final debit = (e['debit'] as num?)?.toDouble() ?? 0.0;
+              final credit = (e['credit'] as num?)?.toDouble() ?? 0.0;
+              return ListTile(
+                dense: true,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                title: Text('${e['reference_number'] ?? ''} • ${e['description'] ?? ''}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                subtitle: Text('${(e['date'] ?? '').toString().split('T').first}  •  Bal: ₹${(e['running_balance'] ?? 0)}', style: const TextStyle(fontSize: 11)),
+                trailing: Text(
+                  debit > 0 ? '-₹${debit.toStringAsFixed(2)}' : '+₹${credit.toStringAsFixed(2)}',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: debit > 0 ? Colors.red : const Color(0xFF16A34A)),
+                ),
+              );
+            })),
           ],
         ),
       ),
@@ -1367,19 +1554,30 @@ class _AdminFranchiseDetailScreenState extends State<AdminFranchiseDetailScreen>
         badgeFg = const Color(0xFF16A34A);
         badgeIcon = Icons.check_circle_rounded;
         break;
+      case 'APPROVED_WITH_EXCEPTION':
+        badgeBg = const Color(0xFFFFEDD5);
+        badgeFg = const Color(0xFFC2410C);
+        badgeIcon = Icons.gpp_maybe_rounded;
+        break;
       case 'PENDING':
       case 'PENDING_VERIFICATION':
         badgeBg = const Color(0xFFEFF6FF);
         badgeFg = const Color(0xFF0284C7);
         badgeIcon = Icons.pending_actions_rounded;
         break;
+      case 'UNDER_REVIEW':
       case 'MANUAL_REVIEW_REQUIRED':
+      case 'VERIFICATION_SERVICE_UNAVAILABLE':
         badgeBg = const Color(0xFFFEF3C7);
         badgeFg = const Color(0xFFD97706);
         badgeIcon = Icons.warning_amber_rounded;
         break;
       case 'FAILED':
       case 'REJECTED':
+      case 'INVALID_CERTIFICATE':
+      case 'DOCUMENT_UNREADABLE':
+      case 'BUSINESS_DETAILS_MISMATCH':
+      case 'CORRECTION_REQUIRED':
         badgeBg = const Color(0xFFFEE2E2);
         badgeFg = const Color(0xFFDC2626);
         badgeIcon = Icons.cancel_rounded;
@@ -1639,29 +1837,35 @@ class _AdminFranchiseDetailScreenState extends State<AdminFranchiseDetailScreen>
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: const Color(0xFFFDE68A)),
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          const Row(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isNarrow = constraints.maxWidth < 600;
+          const infoHeader = Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Icon(Icons.hourglass_top_rounded, color: Color(0xFFD97706), size: 24),
               SizedBox(width: 12),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Application Decision',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF92400E)),
-                  ),
-                  Text(
-                    'This franchise application is pending approval. Verify FSSAI before approving.',
-                    style: TextStyle(fontSize: 12, color: Color(0xFFB45309)),
-                  ),
-                ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Application Decision',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF92400E)),
+                    ),
+                    Text(
+                      'This franchise application is pending approval. Verify FSSAI before approving.',
+                      style: TextStyle(fontSize: 12, color: Color(0xFFB45309)),
+                    ),
+                  ],
+                ),
               ),
             ],
-          ),
-          Row(
+          );
+
+          final actions = Wrap(
+            spacing: 12,
+            runSpacing: 8,
             children: [
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
@@ -1674,7 +1878,6 @@ class _AdminFranchiseDetailScreenState extends State<AdminFranchiseDetailScreen>
                 icon: const Icon(Icons.close_rounded, size: 16),
                 label: const Text('REJECT', style: TextStyle(fontWeight: FontWeight.w800)),
               ),
-              const SizedBox(width: 12),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF16A34A),
@@ -1687,8 +1890,28 @@ class _AdminFranchiseDetailScreenState extends State<AdminFranchiseDetailScreen>
                 label: const Text('APPROVE', style: TextStyle(fontWeight: FontWeight.w800)),
               ),
             ],
-          ),
-        ],
+          );
+
+          if (isNarrow) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                infoHeader,
+                const SizedBox(height: 12),
+                actions,
+              ],
+            );
+          }
+
+          return Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Expanded(child: infoHeader),
+              const SizedBox(width: 12),
+              actions,
+            ],
+          );
+        },
       ),
     );
   }

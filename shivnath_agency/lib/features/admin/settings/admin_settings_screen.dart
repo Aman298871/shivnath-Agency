@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../../../core/constants/app_constants.dart';
 import '../../../core/services/session_service.dart';
+import '../../../core/services/gst_config_service.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../billing/delivery_pricing_dialog.dart';
 import '../products/packaging_rules_dialog.dart';
@@ -32,8 +33,12 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
   bool newOrder = true;
   bool franchiseRenewal = true;
   final defaultGstController = TextEditingController(text: '18');
+  final stateNameController = TextEditingController(text: 'Chhattisgarh');
+  final stateCodeController = TextEditingController(text: '22');
+  bool gstEnabled = true;
   bool isPriceInclusiveGst = false;
   bool isDeliveryTaxable = true;
+  bool roundOffEnabled = false;
   bool _isSavingSettings = false;
 
   final lowStockPercentController = TextEditingController(text: '20');
@@ -66,6 +71,18 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
               final r = double.tryParse(data['default_gst_rate'].toString()) ?? 18.0;
               defaultGstController.text = (r == r.truncateToDouble()) ? r.toInt().toString() : r.toString();
             }
+            if (data['gst_enabled'] != null) {
+              gstEnabled = data['gst_enabled'] == true;
+            }
+            if (data['round_off_enabled'] != null) {
+              roundOffEnabled = data['round_off_enabled'] == true;
+            }
+            if (data['state_name'] != null && data['state_name'].toString().isNotEmpty) {
+              stateNameController.text = data['state_name'].toString();
+            }
+            if (data['state_code'] != null && data['state_code'].toString().isNotEmpty) {
+              stateCodeController.text = data['state_code'].toString();
+            }
             if (data['is_price_inclusive_gst'] != null) {
               isPriceInclusiveGst = data['is_price_inclusive_gst'] == true;
             }
@@ -77,6 +94,15 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
             }
             if (data['gstin'] != null && data['gstin'].toString().isNotEmpty) {
               gst.text = data['gstin'].toString();
+            }
+            if (data['phone'] != null && data['phone'].toString().isNotEmpty) {
+              phone.text = data['phone'].toString();
+            }
+            if (data['email'] != null && data['email'].toString().isNotEmpty) {
+              email.text = data['email'].toString();
+            }
+            if (data['registered_address'] != null && data['registered_address'].toString().isNotEmpty) {
+              address.text = data['registered_address'].toString();
             }
             if (data['invoice_prefix'] != null && data['invoice_prefix'].toString().isNotEmpty) {
               invoicePrefix.text = data['invoice_prefix'].toString();
@@ -472,22 +498,19 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
                   minimumSize: const Size(0, 44),
                   maximumSize: const Size(150, 44),
                 ),
-                onPressed: () {
-                  if (businessName.text.trim().isEmpty) {
-                    AppToast.error(
-                      context,
-                      'Business name is required.',
-                      title: 'Validation Error',
-                    );
-                    return;
-                  }
-
-                  AppToast.success(
-                    context,
-                    'Business settings saved successfully.',
-                    title: 'Settings Saved',
-                  );
-                },
+                onPressed: _isSavingSettings
+                    ? null
+                    : () {
+                        if (businessName.text.trim().isEmpty) {
+                          AppToast.error(
+                            context,
+                            'Business name is required.',
+                            title: 'Validation Error',
+                          );
+                          return;
+                        }
+                        _saveSystemConfiguration();
+                      },
                 icon: const Icon(Icons.save_outlined, size: 18),
                 label: const Text('Save Changes'),
               ),
@@ -1340,6 +1363,15 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
+                  title: const Text('Enable Centralized GST', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                  subtitle: const Text('Controls GST calculation across Quotations, Invoices, Checkout, Orders & Custom Batches.', style: TextStyle(fontSize: 11)),
+                  value: gstEnabled,
+                  onChanged: (val) => setState(() => gstEnabled = val),
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
                   title: const Text('GST-Inclusive Catalog Prices', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
                   subtitle: const Text('When enabled, listed product prices already include GST and tax is extracted rather than added on top.', style: TextStyle(fontSize: 11)),
                   value: isPriceInclusiveGst,
@@ -1353,6 +1385,15 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
                   subtitle: const Text('When enabled, delivery fees are included in the taxable base under GST composite supply rules.', style: TextStyle(fontSize: 11)),
                   value: isDeliveryTaxable,
                   onChanged: (val) => setState(() => isDeliveryTaxable = val),
+                ),
+                const Divider(height: 1),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: const Text('Enable Invoice & Quotation Round-Off', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                  subtitle: const Text('Round final payable amount to nearest rupee and print Round Off line item.', style: TextStyle(fontSize: 11)),
+                  value: roundOffEnabled,
+                  onChanged: (val) => setState(() => roundOffEnabled = val),
                 ),
               ],
             ),
@@ -1575,15 +1616,24 @@ class _AdminSettingsScreenState extends State<AdminSettingsScreen> {
           if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
         },
         body: jsonEncode({
+          'gst_enabled': gstEnabled,
           'default_gst_rate': gstValue,
+          'round_off_enabled': roundOffEnabled,
           'is_price_inclusive_gst': isPriceInclusiveGst,
           'is_delivery_taxable': isDeliveryTaxable,
+          'state_name': stateNameController.text.trim(),
+          'state_code': stateCodeController.text.trim(),
           'trade_name': businessName.text.trim(),
           'gstin': gst.text.trim(),
+          'phone': phone.text.trim(),
+          'email': email.text.trim(),
+          'registered_address': address.text.trim(),
+          'invoice_prefix': invoicePrefix.text.trim(),
         }),
       ).timeout(const Duration(seconds: 10));
 
       if (res.statusCode >= 200 && res.statusCode < 300) {
+        GstConfigService().invalidate();
         setState(() {
           activityLogs.insert(0, {
             'id': DateTime.now().millisecondsSinceEpoch,

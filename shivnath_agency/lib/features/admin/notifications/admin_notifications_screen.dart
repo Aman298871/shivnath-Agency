@@ -170,11 +170,11 @@ class _AdminNotificationsScreenState extends State<AdminNotificationsScreen> {
           return GridView.builder(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: 2,
               crossAxisSpacing: 10,
               mainAxisSpacing: 10,
-              childAspectRatio: 1.85,
+              childAspectRatio: width < 400 ? 1.45 : 1.75,
             ),
             itemCount: data.length,
             itemBuilder: (context, index) {

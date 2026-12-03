@@ -171,14 +171,81 @@ class StockRequestSerializer(serializers.ModelSerializer):
 from .models import (
     RawMaterial,
     ProductionBatch,
+    ProductionBatchComponentCost,
+    ProductionBatchPriceAuditLog,
     DealerStockBatch,
     DealerStockRequest,
     DealerStockRequestAllocation,
+    DealerStockRequestStatusHistory,
     InventoryTransactionLedger,
     Expense,
     DailyBusinessReport,
     ExpiryAlertLog,
 )
+
+
+class ProductionBatchComponentCostSerializer(serializers.ModelSerializer):
+    raw_material_name = serializers.CharField(source='raw_material.name', read_only=True)
+
+    class Meta:
+        model = ProductionBatchComponentCost
+        fields = [
+            'id',
+            'component_name',
+            'raw_material',
+            'raw_material_name',
+            'quantity_per_unit',
+            'unit_price',
+            'cost_per_unit',
+            'total_component_cost',
+            'remarks',
+            'created_at',
+            'updated_at',
+        ]
+
+
+class ProductionBatchPriceAuditLogSerializer(serializers.ModelSerializer):
+    changed_by_name = serializers.SerializerMethodField()
+
+    def get_changed_by_name(self, obj):
+        if obj.changed_by:
+            return obj.changed_by.get_full_name() or obj.changed_by.username
+        return 'System'
+
+    class Meta:
+        model = ProductionBatchPriceAuditLog
+        fields = [
+            'id',
+            'action',
+            'old_summary',
+            'new_summary',
+            'notes',
+            'changed_by',
+            'changed_by_name',
+            'changed_at',
+        ]
+
+
+class DealerStockRequestStatusHistorySerializer(serializers.ModelSerializer):
+    changed_by_name = serializers.SerializerMethodField()
+
+    def get_changed_by_name(self, obj):
+        if obj.changed_by:
+            return obj.changed_by.get_full_name() or obj.changed_by.username
+        return 'System'
+
+    class Meta:
+        model = DealerStockRequestStatusHistory
+        fields = [
+            'id',
+            'old_status',
+            'new_status',
+            'changed_by',
+            'changed_by_name',
+            'notes',
+            'reason',
+            'created_at',
+        ]
 
 
 class RawMaterialSerializer(serializers.ModelSerializer):
@@ -284,6 +351,9 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
     dynamic_quantity_sold = serializers.IntegerField(read_only=True)
     remaining_usable_stock = serializers.IntegerField(read_only=True)
     quantity_expired = serializers.IntegerField(read_only=True)
+    component_costs = ProductionBatchComponentCostSerializer(many=True, read_only=True)
+    price_audit_logs = ProductionBatchPriceAuditLogSerializer(many=True, read_only=True)
+    balance_due = serializers.SerializerMethodField()
 
     class Meta:
         model = ProductionBatch
@@ -295,14 +365,21 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
             'product_sku',
             'unit_of_measure',
             'client_name',
+            'client_contact',
             'linked_order',
             'linked_order_code',
             'order_name',
             'order_number',
             'order_details',
+            'bottle_specification',
+            'cap_specification',
             'label_requirement',
             'printing_requirement',
+            'packaging_requirement',
             'branding_requirement',
+            'special_instructions',
+            'custom_workflow_status',
+            'discount_amount',
             'shelf_life_days',
             'manufacture_date',
             'expiry_date',
@@ -324,10 +401,30 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
             'adjustment_reason',
             'available_quantity',
             'unit_production_cost',
+            'is_custom_batch',
+            'additional_charges',
+            'per_unit_additional_charges',
+            'margin_type',
+            'margin_value',
+            'selling_price_per_unit',
+            'total_order_amount',
+            'gst_rate',
+            'gst_amount',
+            'final_order_amount',
+            'amount_received',
+            'balance_due',
+            'component_costs',
+            'price_audit_logs',
             'status',
             'is_expired',
             'created_at',
         ]
+
+    def get_balance_due(self, obj):
+        from decimal import Decimal
+        total = Decimal(str(obj.final_order_amount or obj.total_order_amount or '0.00'))
+        rec = Decimal(str(obj.amount_received or '0.00'))
+        return float(max(Decimal('0.00'), total - rec))
 
     def get_client_name(self, obj):
         if obj.client_name and obj.client_name.strip():
@@ -501,8 +598,27 @@ class DealerStockRequestSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source='product.name', read_only=True)
     product_sku = serializers.CharField(source='product.sku', read_only=True)
     allocations = DealerStockRequestAllocationSerializer(many=True, read_only=True)
+    status_history = DealerStockRequestStatusHistorySerializer(many=True, read_only=True)
+    status_label = serializers.CharField(source='get_status_display', read_only=True)
     pending_dispatch_quantity = serializers.IntegerField(read_only=True)
     pending_approval_quantity = serializers.IntegerField(read_only=True)
+    invoice_summary = serializers.SerializerMethodField()
+
+    def get_invoice_summary(self, obj):
+        try:
+            inv = obj.invoice
+        except Exception:
+            inv = None
+        if not inv:
+            return None
+        return {
+            'id': inv.id,
+            'invoice_number': inv.invoice_number,
+            'grand_total': float(inv.grand_total or 0),
+            'amount_paid': float(inv.amount_paid or 0),
+            'status': inv.status,
+            'tax_rate': float(inv.tax_rate or 0),
+        }
 
     class Meta:
         model = DealerStockRequest
@@ -524,11 +640,14 @@ class DealerStockRequestSerializer(serializers.ModelSerializer):
             'pending_dispatch_quantity',
             'pending_approval_quantity',
             'status',
+            'status_label',
             'dealer_notes',
             'admin_notes',
             'received_at',
             'created_at',
             'allocations',
+            'status_history',
+            'invoice_summary',
         ]
 
 
@@ -641,4 +760,4 @@ class DailyBusinessReportSerializer(serializers.ModelSerializer):
         gross = float(obj.total_gross_revenue_inr or 0)
         cogs = float(obj.total_cogs_inr or 0)
         return round(gross - cogs, 2)
-
+

@@ -90,6 +90,31 @@ class Quotation(models.Model):
         decimal_places=2,
         default=0.0,
     )
+    items_json = models.JSONField(default=list, blank=True)
+    discount_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    taxable_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=18.00)
+    cgst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=9.00)
+    sgst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=9.00)
+    igst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0.00)
+    cgst_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    sgst_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    igst_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    total_tax = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
+    round_off_amount = models.DecimalField(max_digits=8, decimal_places=2, default=0.00)
+    is_price_inclusive_gst = models.BooleanField(default=False)
+    gst_state_name = models.CharField(max_length=100, blank=True, default="")
+    place_of_supply = models.CharField(max_length=100, blank=True, default="Chhattisgarh")
+    is_intra_state = models.BooleanField(default=True)
+    financial_snapshot = models.JSONField(default=dict, blank=True)
+    version = models.PositiveIntegerField(default=1)
+    parent_quotation = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="revisions",
+    )
     applicable_terms = models.TextField(
         blank=True,
         default="Standard delivery, purity warranty, and franchise operating terms apply.",
@@ -147,7 +172,101 @@ class Quotation(models.Model):
         if not self.quotation_number:
             year = self.created_at.year if self.created_at else 2026
             self.quotation_number = f"Q-FRN-{year}-{self.id:04d}"
+            if self.version and self.version > 1:
+                self.quotation_number = f"{self.quotation_number}-V{self.version}"
             Quotation.objects.filter(pk=self.pk).update(quotation_number=self.quotation_number)
+
+    def recalculate_with_gst(self, gst_config=None, force=False):
+        """
+        Recalculates quotation base, discount, taxable amount, GST split (CGST+SGST vs IGST),
+        round-off, and final_amount using centralized CompanyBillingProfile GST configuration.
+        Historical published/accepted quotes keep their saved snapshot unless force=True (explicit revision).
+        """
+        from decimal import Decimal, ROUND_HALF_UP
+        from billing.tax_calculator import get_active_gst_config, calculate_order_tax_and_totals, resolve_is_intra_state
+
+        if self.status in ('published', 'accepted') and self.financial_snapshot and not force:
+            return self
+
+        cfg = gst_config or get_active_gst_config()
+        items = list(self.items_json or [])
+        if items:
+            base = sum(
+                Decimal(str(it.get('total_price') if it.get('total_price') is not None else (Decimal(str(it.get('unit_price', 0))) * Decimal(str(it.get('quantity', 1))))))
+                for it in items
+            )
+        else:
+            base = Decimal(str(self.total_price if self.total_price and self.total_price > 0 else self.unit_price or 0))
+        base = base.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        if not items and (not self.total_price or Decimal(str(self.total_price)) == Decimal('0.00')):
+            self.total_price = base
+        elif items:
+            self.total_price = base
+
+        disc_pct = Decimal(str(self.discount_percent or 0))
+        disc_amt = (base * (disc_pct / Decimal('100.00'))).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        add_charges = Decimal(str(self.additional_charges or 0)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+        buyer_state = self.gst_state_name or self.place_of_supply or (getattr(self.franchise, 'city', '') if self.franchise else '')
+        buyer_gstin = getattr(self.franchise, 'gst_number', '') if self.franchise else ''
+        intra = resolve_is_intra_state(cfg.get('profile'), buyer_state=buyer_state, buyer_gstin=buyer_gstin, place_of_supply=self.place_of_supply)
+
+        tax_res = calculate_order_tax_and_totals(
+            subtotal=base,
+            delivery_fee=add_charges,
+            promo_discount=disc_amt,
+            is_intra_state=intra,
+            gst_rate=cfg['effective_gst_rate'],
+            is_price_inclusive_gst=cfg.get('is_price_inclusive_gst', False),
+            is_delivery_taxable=True,
+            round_off_enabled=cfg.get('round_off_enabled', False),
+            gst_enabled=cfg.get('gst_enabled', True),
+        )
+
+        self.discount_amount = disc_amt
+        self.taxable_amount = tax_res['taxable_amount']
+        self.gst_rate = tax_res['gst_rate']
+        self.cgst_rate = tax_res['cgst_rate']
+        self.sgst_rate = tax_res['sgst_rate']
+        self.igst_rate = tax_res['igst_rate']
+        self.cgst_amount = tax_res['cgst_amount']
+        self.sgst_amount = tax_res['sgst_amount']
+        self.igst_amount = tax_res['igst_amount']
+        self.total_tax = tax_res['total_tax']
+        self.round_off_amount = tax_res.get('round_off_amount', Decimal('0.00'))
+        self.is_price_inclusive_gst = cfg.get('is_price_inclusive_gst', False)
+        self.is_intra_state = intra
+        self.final_amount = tax_res['grand_total']
+        self.financial_snapshot = {
+            'company_name': cfg.get('company_name', 'Shivnath Agency'),
+            'legal_name': cfg.get('legal_name', ''),
+            'gstin': cfg.get('gstin', ''),
+            'address': cfg.get('registered_address', ''),
+            'state_name': cfg.get('state_name', 'Chhattisgarh'),
+            'state_code': cfg.get('state_code', '22'),
+            'phone': cfg.get('phone', ''),
+            'email': cfg.get('email', ''),
+            'base_amount': str(base),
+            'discount_percent': str(disc_pct),
+            'discount_amount': str(disc_amt),
+            'additional_charges': str(add_charges),
+            'taxable_amount': str(self.taxable_amount),
+            'gst_rate': str(self.gst_rate),
+            'cgst_rate': str(self.cgst_rate),
+            'sgst_rate': str(self.sgst_rate),
+            'igst_rate': str(self.igst_rate),
+            'cgst_amount': str(self.cgst_amount),
+            'sgst_amount': str(self.sgst_amount),
+            'igst_amount': str(self.igst_amount),
+            'total_tax': str(self.total_tax),
+            'round_off_amount': str(self.round_off_amount),
+            'is_price_inclusive_gst': bool(self.is_price_inclusive_gst),
+            'is_intra_state': bool(intra),
+            'final_amount': str(self.final_amount),
+            'version': self.version,
+        }
+        self.save()
+        return self
 
     def __str__(self):
         franchise_name = self.franchise.business_name if self.franchise else "Unassigned"

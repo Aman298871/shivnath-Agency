@@ -6,11 +6,14 @@ import {
 import apiClient, { API_BASE_URL } from '../api/client';
 import Modal from '../components/common/Modal';
 import { useAuth } from '../context/AuthContext';
+import { buildAuthenticatedUrl } from '../utils/authUrl';
+import { fetchActiveGstConfig, computeGstPreview } from '../utils/gstConfig';
 
 export default function Quotations() {
   const { hasPermission } = useAuth();
   const [quotations, setQuotations] = useState([]);
   const [products, setProducts] = useState([]);
+  const [gstConfig, setGstConfig] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [selectedQuotation, setSelectedQuotation] = useState(null);
@@ -26,7 +29,10 @@ export default function Quotations() {
   const [customerEmail, setCustomerEmail] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [notes, setNotes] = useState('');
-  const [items, setItems] = useState([{ product_id: '', quantity: 10, unit_price: 20 }]);
+  const [items, setItems] = useState([{ product_id: '', quantity: 10, unit_price: 20, tier_label: '' }]);
+  const [discountPercent, setDiscountPercent] = useState('0');
+  const [additionalCharges, setAdditionalCharges] = useState('0');
+  const [placeOfSupply, setPlaceOfSupply] = useState('');
   const [createPdfFile, setCreatePdfFile] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
@@ -73,11 +79,14 @@ export default function Quotations() {
   const fetchQuotations = async () => {
     try {
       setIsLoading(true);
-      const [qRes, pRes, fRes] = await Promise.all([
+      const [qRes, pRes, fRes, gstCfg] = await Promise.all([
         apiClient.get('/api/chat/quotations/'),
         apiClient.get('/api/products/').catch(() => ({ data: [] })),
         apiClient.get('/api/accounts/franchises/').catch(() => ({ data: [] })),
+        fetchActiveGstConfig(true),
       ]);
+      setGstConfig(gstCfg);
+      if (!placeOfSupply && gstCfg?.state_name) setPlaceOfSupply(gstCfg.state_name);
       const qList = qRes.data?.quotations || qRes.data?.results || (Array.isArray(qRes.data) ? qRes.data : []);
       setQuotations(qList);
       const pList = pRes.data?.products || pRes.data?.results || (Array.isArray(pRes.data) ? pRes.data : []);
@@ -126,22 +135,66 @@ export default function Quotations() {
     setItems(items.filter((_, i) => i !== index));
   };
 
+  const handleReviseQuotation = async (qId) => {
+    if (!window.confirm('Create a new version (V2+) of this quotation using the latest centralized GST rate? The existing quotation snapshot will remain unchanged.')) return;
+    setActionLoading(true);
+    try {
+      const res = await apiClient.post(`/api/chat/quotations/${qId}/revise/`, { status: 'draft' });
+      fetchQuotations();
+      if (res.data?.quotation) setSelectedQuotation(res.data.quotation);
+    } catch (err) {
+      alert(err.response?.data?.message || err.message || 'Failed to revise quotation');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   const handleCreateQuotation = async (e) => {
     e.preventDefault();
     setIsSubmitting(true);
     setFormError('');
 
     try {
-      const firstItem = items[0] || {};
+      const enrichedItems = items.map((it) => {
+        const prod = products.find((p) => String(p.id) === String(it.product_id));
+        const qty = parseInt(it.quantity || 1, 10);
+        const uPrice = parseFloat(it.unit_price || 0);
+        const upc = Number(prod?.units_per_case || prod?.carton_pack_size || 0);
+        const tierLabel = it.tier_label || (upc > 1 && qty % upc === 0 ? `${qty / upc} Crates (${qty} Bottles)` : `${qty} Units`);
+        return {
+          product_id: it.product_id ? Number(it.product_id) : null,
+          product_name: prod?.name || 'Custom Packaged Water',
+          package_size: prod?.size || 'Standard',
+          quantity: qty,
+          tier_label: tierLabel,
+          unit_price: uPrice,
+          total_price: Math.round(qty * uPrice * 100) / 100,
+        };
+      });
+      const firstItem = enrichedItems[0] || {};
+      const selFran = franchises.find((f) => String(f.id) === String(selectedFranchiseId));
+      const preview = computeGstPreview({
+        baseAmount: totalCalculated,
+        discountAmount: (totalCalculated * (parseFloat(discountPercent || 0) / 100)),
+        additionalCharges: parseFloat(additionalCharges || 0),
+        gstConfig,
+        placeOfSupply: placeOfSupply || selFran?.state || '',
+        buyerGstin: selFran?.gst_number || '',
+      });
+
       const formData = new FormData();
       formData.append('title', customerName.trim() || 'Franchise Special Rate Quotation');
       formData.append('target_audience', 'franchise');
       if (selectedFranchiseId) formData.append('franchise', selectedFranchiseId);
       if (firstItem.product_id) formData.append('product', firstItem.product_id);
-      formData.append('quantity_tier', `${firstItem.quantity || 10} Units`);
-      formData.append('unit_price', parseFloat(firstItem.unit_price || 0));
-      formData.append('total_price', totalCalculated);
-      formData.append('final_amount', totalCalculated);
+      formData.append('quantity_tier', firstItem.tier_label || `${firstItem.quantity || 10} Units`);
+      formData.append('unit_price', firstItem.unit_price || 0);
+      formData.append('total_price', preview.baseAmount);
+      formData.append('discount_percent', parseFloat(discountPercent || 0));
+      formData.append('additional_charges', parseFloat(additionalCharges || 0));
+      formData.append('place_of_supply', placeOfSupply || selFran?.state || gstConfig?.state_name || 'Chhattisgarh');
+      formData.append('items_json', JSON.stringify(enrichedItems));
+      formData.append('final_amount', preview.finalAmount);
       formData.append('validity', 'Valid for 30 days from generation');
       formData.append('notes', notes.trim());
       formData.append('applicable_terms', deliveryAddress.trim() || 'Standard delivery, purity warranty, and franchise terms apply.');
@@ -161,6 +214,9 @@ export default function Quotations() {
       setCustomerEmail('');
       setDeliveryAddress('');
       setNotes('');
+      setDiscountPercent('0');
+      setAdditionalCharges('0');
+      setItems([{ product_id: '', quantity: 10, unit_price: 20, tier_label: '' }]);
       setCreatePdfFile(null);
       fetchQuotations();
     } catch (err) {
@@ -463,12 +519,12 @@ export default function Quotations() {
               </div>
 
               <div>
-                <p className="text-slate-400 font-semibold uppercase text-[10px]">Quotation Value</p>
+                <p className="text-slate-400 font-semibold uppercase text-[10px]">Final Contract Amount (v{selectedQuotation.version || 1})</p>
                 <p className="font-bold text-slate-900 mt-1 text-sm">
-                  ₹{parseFloat(selectedQuotation.total_price ?? selectedQuotation.total_amount ?? selectedQuotation.final_amount ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  ₹{parseFloat(selectedQuotation.final_amount ?? selectedQuotation.total_price ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                 </p>
-                <p className="text-slate-500 mt-0.5">
-                  Created: {selectedQuotation.created_at ? new Date(selectedQuotation.created_at).toLocaleString() : 'Recent'}
+                <p className="text-slate-500 mt-0.5 text-[11px]">
+                  Base: ₹{parseFloat(selectedQuotation.total_price || 0).toFixed(2)} • GST ({parseFloat(selectedQuotation.gst_rate ?? 0)}%): ₹{parseFloat(selectedQuotation.total_tax || 0).toFixed(2)}
                 </p>
                 <p className="text-sky-700 font-medium mt-0.5">
                   Status: {(selectedQuotation.status || 'PUBLISHED').toUpperCase()}
@@ -487,7 +543,7 @@ export default function Quotations() {
                   </div>
                 </div>
                 <a
-                  href={selectedQuotation.pdf_file}
+                  href={buildAuthenticatedUrl(selectedQuotation.pdf_file)}
                   target="_blank"
                   rel="noreferrer"
                   className="rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"
@@ -510,15 +566,15 @@ export default function Quotations() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {(selectedQuotation.items && selectedQuotation.items.length > 0) ? (
-                      selectedQuotation.items.map((it, idx) => {
+                    {((selectedQuotation.items_json && selectedQuotation.items_json.length > 0) || (selectedQuotation.items && selectedQuotation.items.length > 0)) ? (
+                      (selectedQuotation.items_json?.length > 0 ? selectedQuotation.items_json : selectedQuotation.items).map((it, idx) => {
                         const unitP = parseFloat(it.unit_price || 0);
                         const qty = parseInt(it.quantity || 1, 10);
                         const sub = parseFloat(it.total_price || unitP * qty);
                         return (
                           <tr key={idx}>
-                            <td className="p-2.5 font-medium text-slate-800">{it.product_name || `SKU #${it.product_id}`}</td>
-                            <td className="p-2.5 text-center font-bold text-slate-900">{qty}</td>
+                            <td className="p-2.5 font-medium text-slate-800">{it.product_name || `SKU #${it.product_id}`} {it.package_size ? `(${it.package_size})` : ''}</td>
+                            <td className="p-2.5 text-center font-bold text-slate-900">{it.tier_label || qty}</td>
                             <td className="p-2.5 text-right text-slate-600">₹{unitP.toFixed(2)}</td>
                             <td className="p-2.5 text-right font-bold text-slate-900">₹{sub.toFixed(2)}</td>
                           </tr>
@@ -589,10 +645,10 @@ export default function Quotations() {
               </div>
             )}
 
-            <div className="flex justify-between items-center pt-3 border-t border-slate-100">
-              <div className="flex space-x-2">
+            <div className="flex flex-wrap justify-between items-center gap-2 pt-3 border-t border-slate-100">
+              <div className="flex flex-wrap gap-2">
                 <a
-                  href={`${API_BASE_URL}/api/chat/quotations/${selectedQuotation.id}/pdf/?token=${localStorage.getItem('ww_access_token') || ''}`}
+                  href={`${API_BASE_URL}/api/chat/quotations/${selectedQuotation.id}/pdf/?official=1&download=1&token=${localStorage.getItem('ww_access_token') || ''}`}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center space-x-1.5 rounded-lg bg-sky-600 px-3.5 py-2 font-semibold text-white hover:bg-sky-500"
@@ -600,6 +656,18 @@ export default function Quotations() {
                   <Download className="h-4 w-4" />
                   <span>Download Official PDF</span>
                 </a>
+
+                {hasPermission('billing', 'edit') && selectedQuotation.status !== 'draft' && (
+                  <button
+                    type="button"
+                    disabled={actionLoading}
+                    onClick={() => handleReviseQuotation(selectedQuotation.id)}
+                    className="inline-flex items-center space-x-1.5 rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-2 font-semibold text-indigo-800 hover:bg-indigo-100 cursor-pointer"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>Revise (Apply Current GST)</span>
+                  </button>
+                )}
 
                 {hasPermission('billing', 'edit') && (
                   <button
@@ -803,9 +871,56 @@ export default function Quotations() {
                 ))}
               </div>
 
-              <div className="mt-3 flex justify-end font-bold text-slate-900 text-sm">
-                <span>Grand Total: ₹{totalCalculated.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+              <div className="mt-3 grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Discount (%)</label>
+                  <input type="number" step="0.01" min="0" max="100" value={discountPercent} onChange={(e) => setDiscountPercent(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Additional Charges (₹)</label>
+                  <input type="number" step="0.01" min="0" value={additionalCharges} onChange={(e) => setAdditionalCharges(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-600 mb-1">Place of Supply (State)</label>
+                  <input value={placeOfSupply} onChange={(e) => setPlaceOfSupply(e.target.value)} placeholder={gstConfig?.state_name || 'Chhattisgarh'} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5" />
+                </div>
               </div>
+
+              {(() => {
+                const selF = franchises.find((f) => String(f.id) === String(selectedFranchiseId));
+                const gp = computeGstPreview({
+                  baseAmount: totalCalculated,
+                  discountAmount: totalCalculated * (parseFloat(discountPercent || 0) / 100),
+                  additionalCharges: parseFloat(additionalCharges || 0),
+                  gstConfig,
+                  placeOfSupply: placeOfSupply || selF?.state || '',
+                  buyerGstin: selF?.gst_number || '',
+                });
+                return (
+                  <div className="mt-3 rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1 text-[11px]">
+                    <div className="flex justify-between"><span>Base Quoted Amount:</span><strong>₹{gp.baseAmount.toFixed(2)}</strong></div>
+                    {gp.discountAmount > 0 && <div className="flex justify-between text-emerald-700"><span>Discount ({discountPercent}%):</span><strong>-₹{gp.discountAmount.toFixed(2)}</strong></div>}
+                    {gp.additionalCharges > 0 && <div className="flex justify-between"><span>Additional Charges:</span><strong>₹{gp.additionalCharges.toFixed(2)}</strong></div>}
+                    <div className="flex justify-between"><span>Taxable Amount:</span><strong>₹{gp.taxableAmount.toFixed(2)}</strong></div>
+                    {gp.gstRate > 0 ? (
+                      gp.isIntraState ? (
+                        <>
+                          <div className="flex justify-between"><span>CGST ({gp.cgstRate}%):</span><strong>₹{gp.cgstAmount.toFixed(2)}</strong></div>
+                          <div className="flex justify-between"><span>SGST ({gp.sgstRate}%):</span><strong>₹{gp.sgstAmount.toFixed(2)}</strong></div>
+                        </>
+                      ) : (
+                        <div className="flex justify-between"><span>IGST ({gp.igstRate}%):</span><strong>₹{gp.igstAmount.toFixed(2)}</strong></div>
+                      )
+                    ) : (
+                      <div className="flex justify-between text-slate-400"><span>GST:</span><span>Disabled / Exempt (0%)</span></div>
+                    )}
+                    <div className="flex justify-between border-t border-slate-200 pt-1.5 text-sm font-bold text-sky-800">
+                      <span>Final Contract Amount:</span>
+                      <span>₹{gp.finalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             <div>
@@ -1017,7 +1132,7 @@ export default function Quotations() {
                   </div>
                   <div className="flex items-center space-x-2">
                     <a
-                      href={editingQuotation.pdf_file}
+                      href={buildAuthenticatedUrl(editingQuotation.pdf_file)}
                       target="_blank"
                       rel="noreferrer"
                       className="text-xs text-sky-600 hover:underline font-semibold"

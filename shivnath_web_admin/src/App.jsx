@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { RealTimeProvider } from './context/RealTimeContext';
 
@@ -9,6 +9,7 @@ import Dashboard from './pages/Dashboard';
 import Orders from './pages/Orders';
 import Customers from './pages/Customers';
 import Franchises from './pages/Franchises';
+import FSSAIVerificationReview from './pages/FSSAIVerificationReview';
 import Products from './pages/Products';
 import MoqDelivery from './pages/MoqDelivery';
 import Billing from './pages/Billing';
@@ -18,6 +19,14 @@ import AuditLogs from './pages/AuditLogs';
 import PlantStock from './pages/PlantStock';
 import Quotations from './pages/Quotations';
 import LeadsFollowups from './pages/LeadsFollowups';
+import BomRecipeMaster from './pages/BomRecipeMaster';
+import Suppliers from './pages/Suppliers';
+import StaffPerformance from './pages/StaffPerformance';
+import ChatbotBuilder from './pages/ChatbotBuilder';
+import CustomerInquiries from './pages/CustomerInquiries';
+import UserDirectory from './pages/UserDirectory';
+import Notifications from './pages/Notifications';
+import Settings from './pages/Settings';
 import { ShieldAlert } from 'lucide-react';
 import ErrorBoundary from './components/common/ErrorBoundary';
 
@@ -55,7 +64,12 @@ const ProtectedRoute = ({ children, module, action = 'view' }) => {
     );
   }
 
-  return children;
+  return <RouteScopedBoundary>{children}</RouteScopedBoundary>;
+};
+
+const RouteScopedBoundary = ({ children }) => {
+  const { pathname } = useLocation();
+  return <ErrorBoundary resetKey={pathname}>{children}</ErrorBoundary>;
 };
 
 export default function App() {
@@ -76,19 +90,28 @@ export default function App() {
                 </ProtectedRoute>
               }
             >
-              <Route index element={<Dashboard />} />
+              <Route index element={<ErrorBoundary><Dashboard /></ErrorBoundary>} />
               <Route path="orders" element={<ProtectedRoute module="orders"><ErrorBoundary><Orders /></ErrorBoundary></ProtectedRoute>} />
-              <Route path="customers" element={<ProtectedRoute module="customers"><Customers /></ProtectedRoute>} />
-              <Route path="leads" element={<ProtectedRoute module="customers"><LeadsFollowups /></ProtectedRoute>} />
-              <Route path="franchises" element={<ProtectedRoute module="dealers"><Franchises /></ProtectedRoute>} />
-              <Route path="products" element={<ProtectedRoute module="products"><Products /></ProtectedRoute>} />
-              <Route path="plant-stock" element={<ProtectedRoute module="inventory"><PlantStock /></ProtectedRoute>} />
-              <Route path="quotations" element={<ProtectedRoute module="billing"><Quotations /></ProtectedRoute>} />
+              <Route path="customers" element={<ProtectedRoute module="customers"><ErrorBoundary><Customers /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="leads" element={<ProtectedRoute module="customers"><ErrorBoundary><LeadsFollowups /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="franchises" element={<ProtectedRoute module="dealers"><ErrorBoundary><Franchises /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="fssai-review" element={<ProtectedRoute module="dealers"><ErrorBoundary><FSSAIVerificationReview /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="users" element={<ProtectedRoute module="customers"><ErrorBoundary><UserDirectory /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="products" element={<ProtectedRoute module="products"><ErrorBoundary><Products /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="bom-recipes" element={<ProtectedRoute module="products"><ErrorBoundary><BomRecipeMaster /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="suppliers" element={<ProtectedRoute module="inventory"><ErrorBoundary><Suppliers /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="plant-stock" element={<ProtectedRoute module="inventory"><ErrorBoundary><PlantStock /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="quotations" element={<ProtectedRoute module="billing"><ErrorBoundary><Quotations /></ErrorBoundary></ProtectedRoute>} />
               <Route path="moq-delivery" element={<ProtectedRoute module="moq"><ErrorBoundary><MoqDelivery /></ErrorBoundary></ProtectedRoute>} />
-              <Route path="billing" element={<ProtectedRoute module="billing"><Billing /></ProtectedRoute>} />
-              <Route path="employees" element={<ProtectedRoute module="employees" action="manage"><Employees /></ProtectedRoute>} />
-              <Route path="reports" element={<ProtectedRoute module="reports"><Reports /></ProtectedRoute>} />
-              <Route path="activity" element={<ProtectedRoute module="activity"><AuditLogs /></ProtectedRoute>} />
+              <Route path="billing" element={<ProtectedRoute module="billing"><ErrorBoundary><Billing /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="employees" element={<ProtectedRoute module="employees" action="manage"><ErrorBoundary><Employees /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="staff-performance" element={<ProtectedRoute module="employees" action="manage"><ErrorBoundary><StaffPerformance /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="chatbot-builder" element={<ProtectedRoute module="customers"><ErrorBoundary><ChatbotBuilder /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="inquiries" element={<ProtectedRoute module="customers"><ErrorBoundary><CustomerInquiries /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="notifications" element={<ErrorBoundary><Notifications /></ErrorBoundary>} />
+              <Route path="reports" element={<ProtectedRoute module="reports"><ErrorBoundary><Reports /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="activity" element={<ProtectedRoute module="activity"><ErrorBoundary><AuditLogs /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="settings" element={<ProtectedRoute module="employees" action="manage"><ErrorBoundary><Settings /></ErrorBoundary></ProtectedRoute>} />
             </Route>
 
             <Route path="*" element={<Navigate to="/" replace />} />

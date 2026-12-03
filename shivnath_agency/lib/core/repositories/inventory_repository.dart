@@ -100,11 +100,38 @@ class InventoryRepository {
   }
 
   Future<Map<String, dynamic>> fulfillDealerStockRequest(int id, Map<String, dynamic> payload) async {
-    return await _inventoryService.fulfillSingleStockRequest(id);
+    final autoRec = payload['auto_receive'] == true;
+    return await _inventoryService.fulfillSingleStockRequest(id, autoReceive: autoRec);
   }
 
-  Future<Map<String, dynamic>> fulfillAllStockRequests({bool autoReceive = true}) async {
+  Future<Map<String, dynamic>> fulfillAllStockRequests({bool autoReceive = false}) async {
     return await _inventoryService.fulfillAllStockRequests(autoReceive: autoReceive);
+  }
+
+  Future<Map<String, dynamic>> updateBatchCustomPricing(
+    int batchId,
+    Map<String, dynamic> payload,
+  ) async {
+    return await _inventoryService.updateBatchCustomPricing(batchId, payload);
+  }
+
+  Future<Map<String, dynamic>> updateDealerStockRequestStatus(
+    int requestId,
+    String newStatus, {
+    String notes = '',
+  }) async {
+    return await _inventoryService.updateDealerStockRequestStatus(requestId, newStatus, notes: notes);
+  }
+
+  Future<Map<String, dynamic>> getFranchiseAccountDetail(int dealerId) async {
+    return await _inventoryService.getFranchiseAccountDetail(dealerId);
+  }
+
+  Future<Map<String, dynamic>> recordFranchisePayment(
+    int dealerId,
+    Map<String, dynamic> payload,
+  ) async {
+    return await _inventoryService.recordFranchisePayment(dealerId, payload);
   }
 
   Future<Map<String, dynamic>> dispatchDealerStockRequest(int id, Map<String, dynamic> data) async {

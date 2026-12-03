@@ -77,6 +77,52 @@ class FranchiseRepository {
     );
   }
 
+  Future<Map<String, dynamic>> getFssaiReviewQueue({String status = 'ALL', String search = ''}) async {
+    return await _franchiseService.getFssaiReviewQueue(status: status, search: search);
+  }
+
+  Future<Map<String, dynamic>> reviewFssai({
+    required int franchiseId,
+    required String action,
+    String reason = '',
+    String notes = '',
+    String evidence = '',
+    String officialBusinessName = '',
+    String officialReference = '',
+    String? officialExpiryDate,
+    String? exceptionExpiryDate,
+    bool confirmAuthoritativeCheck = true,
+  }) async {
+    return await _franchiseService.reviewFssai(
+      franchiseId: franchiseId,
+      action: action,
+      reason: reason,
+      notes: notes,
+      evidence: evidence,
+      officialBusinessName: officialBusinessName,
+      officialReference: officialReference,
+      officialExpiryDate: officialExpiryDate,
+      exceptionExpiryDate: exceptionExpiryDate,
+      confirmAuthoritativeCheck: confirmAuthoritativeCheck,
+    );
+  }
+
+  Future<Map<String, dynamic>> reuploadFssaiCertificate({
+    required List<int> fileBytes,
+    required String fileName,
+    int? franchiseId,
+    String? fssaiNumber,
+    String? expiryDate,
+  }) async {
+    return await _franchiseService.reuploadFssaiCertificate(
+      fileBytes: fileBytes,
+      fileName: fileName,
+      franchiseId: franchiseId,
+      fssaiNumber: fssaiNumber,
+      expiryDate: expiryDate,
+    );
+  }
+
   Future<Map<String, dynamic>> getFranchiseDocuments([int? dealerId]) async {
     return await _franchiseService.getFranchiseDocuments(dealerId);
   }

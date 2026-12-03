@@ -117,19 +117,18 @@ class CustomerRegisterView(APIView):
 
 def _build_public_doc_url(request, path):
     """
-    Ensure document URL always points to canonical Render backend URL
-    instead of localhost / internal IPs / testserver.
+    Build authoritative document URL matching the current request host (or canonical API host).
     """
-    render_base = 'https://shivnath-agency.onrender.com'
+    canonical_base = 'https://api.shivnathagencies.com'
     if request:
         try:
             uri = request.build_absolute_uri(path)
-            if 'localhost' in uri or '127.0.0.1' in uri or '10.0.2.2' in uri or 'testserver' in uri:
-                return f"{render_base}{path}"
+            if 'testserver' in uri:
+                return f"{canonical_base}{path}"
             return uri
         except Exception:
-            return f"{render_base}{path}"
-    return f"{render_base}{path}"
+            return f"{canonical_base}{path}"
+    return f"{canonical_base}{path}"
 
 
 class PendingFranchiseListView(APIView):
@@ -340,19 +339,18 @@ class ApproveFranchiseView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        if override_reason and franchise.fssai_verification_status != 'VERIFIED':
-            from .models import AdminAuditLog
-            AdminAuditLog.objects.create(
+        if override_reason and franchise.fssai_verification_status not in ['VERIFIED', 'APPROVED_WITH_EXCEPTION']:
+            from .fssai_services import perform_admin_fssai_action
+            ok, http_code, err_msg_exc, _ = perform_admin_fssai_action(
+                franchise=franchise,
                 actor=request.user,
-                action='FRANCHISE_APPROVAL_FSSAI_OVERRIDE',
-                resource_type='FranchiseProfile',
-                resource_id=str(franchise.id),
-                changes={
-                    'fssai_number': franchise.fssai_number,
-                    'fssai_status': franchise.fssai_verification_status,
-                    'override_reason': override_reason
-                }
+                action='approve_with_exception',
+                reason=override_reason,
+                evidence=str(request.data.get('exception_evidence', '')).strip() or override_reason,
+                exception_expiry_date=request.data.get('exception_expiry_date'),
             )
+            if not ok:
+                return Response({'success': False, 'message': err_msg_exc}, status=http_code)
 
         franchise.status = 'approved'
         franchise.rejection_reason = ''
@@ -1305,7 +1303,8 @@ class FranchiseRegisterView(APIView):
     def post(self, request):
         with transaction.atomic():
             serializer = FranchiseRegisterSerializer(
-                data=request.data
+                data=request.data,
+                context={'request': request},
             )
 
             if serializer.is_valid():
@@ -2073,6 +2072,32 @@ class AdminNotificationListView(APIView):
                 AdminNotification.objects.filter(is_read=False).update(is_read=True)
 
         return Response({'success': True, 'message': 'Notifications marked as read.'})
+
+    def delete(self, request):
+        user = request.user
+        role = getattr(getattr(user, 'profile', None), 'role', '')
+        if user.is_superuser:
+            role = 'super_admin'
+
+        notification_id = request.query_params.get('id') or request.data.get('id') or request.data.get('notification_id')
+        if not notification_id:
+            return Response({'success': False, 'message': 'Notification id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        from .models import CustomerNotification, FranchiseNotification, AdminNotification
+
+        deleted_count = 0
+        if role == 'customer':
+            deleted_count, _ = CustomerNotification.objects.filter(customer=user, id=notification_id).delete()
+        elif role == 'franchise':
+            franchise = getattr(user, 'franchise_profile', None)
+            if franchise:
+                deleted_count, _ = FranchiseNotification.objects.filter(franchise=franchise, id=notification_id).delete()
+        elif role in ['admin', 'super_admin'] or user.is_staff or user.is_superuser:
+            deleted_count, _ = AdminNotification.objects.filter(id=notification_id).delete()
+
+        if deleted_count == 0:
+            return Response({'success': False, 'message': 'Notification not found.'}, status=status.HTTP_404_NOT_FOUND)
+        return Response({'success': True, 'message': 'Notification deleted.'})
 
 
 class NotificationUnreadCountView(APIView):
@@ -3366,6 +3391,16 @@ class CustomerNotificationListView(APIView):
         else:
             CustomerNotification.objects.filter(customer=request.user, is_read=False).update(is_read=True)
         return Response({'success': True, 'message': 'Notifications marked as read.'})
+
+    def delete(self, request):
+        from .models import CustomerNotification
+        notif_id = request.query_params.get('id') or request.data.get('id') or request.data.get('notification_id')
+        if not notif_id:
+            return Response({'success': False, 'message': 'Notification id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        deleted_count, _ = CustomerNotification.objects.filter(customer=request.user, id=notif_id).delete()
+        if deleted_count == 0:
+            return Response({'success': False, 'message': 'Notification not found.'}, status=status.HTTP_404_NOT_FOUND)
+        return Response({'success': True, 'message': 'Notification deleted.'})
 
 
 # =====================================================================
@@ -4815,6 +4850,7 @@ class DealerKYCDocumentView(APIView):
                     'document_type': d.document_type,
                     'document_type_display': d.get_document_type_display(),
                     'document_number': d.document_number,
+                    'file_exists': bool(d.document_file and d.document_file.storage.exists(d.document_file.name)),
                     'document_url': _build_public_doc_url(request, f'/api/accounts/dealers/documents/{d.id}/view/') if d.document_file else '',
                     'download_url': _build_public_doc_url(request, f'/api/accounts/dealers/documents/{d.id}/download/') if d.document_file else '',
                     'verification_status': d.verification_status,
@@ -4860,6 +4896,7 @@ class DealerKYCDocumentView(APIView):
                 'document_type': d.document_type,
                 'document_type_display': d.get_document_type_display(),
                 'document_number': d.document_number,
+                'file_exists': bool(d.document_file and d.document_file.storage.exists(d.document_file.name)),
                 'document_url': _build_public_doc_url(request, f'/api/accounts/dealers/documents/{d.id}/view/') if d.document_file else '',
                 'download_url': _build_public_doc_url(request, f'/api/accounts/dealers/documents/{d.id}/download/') if d.document_file else '',
                 'verification_status': d.verification_status,
@@ -4895,7 +4932,18 @@ class DealerKYCDocumentView(APIView):
             if getattr(request.user, 'franchise_profile', None) != franchise:
                 return Response({'success': False, 'message': 'Forbidden.'}, status=status.HTTP_403_FORBIDDEN)
 
-        doc_type = request.data.get('document_type')
+        raw_doc_type = str(request.data.get('document_type') or '').strip().upper()
+        doc_type_aliases = {
+            'FSSAI': 'FSSAI_CERTIFICATE',
+            'FSSAI_LICENSE': 'FSSAI_CERTIFICATE',
+            'GST_CERTIFICATE': 'GST',
+            'PAN_CARD': 'PAN',
+            'AADHAAR_CARD': 'AADHAAR',
+            'AADHAR': 'AADHAAR',
+            'AADHAR_CARD': 'AADHAAR',
+            'TRADE_LICENCE': 'TRADE_LICENSE',
+        }
+        doc_type = doc_type_aliases.get(raw_doc_type, raw_doc_type)
         doc_number = request.data.get('document_number', '').strip()
         doc_file = request.FILES.get('document_file')
 
@@ -4909,14 +4957,14 @@ class DealerKYCDocumentView(APIView):
         # Security: Enforce allowed extensions
         import os
         ext = os.path.splitext(doc_file.name)[1].lower()
-        allowed_extensions = ['.pdf', '.jpg', '.jpeg', '.png']
+        allowed_extensions = ['.pdf', '.jpg', '.jpeg', '.png', '.webp']
         if ext not in allowed_extensions:
             return Response({'success': False, 'message': f'Invalid file type. Only {", ".join(allowed_extensions)} files are permitted.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Security: Enforce allowed MIME types
-        allowed_content_types = ['application/pdf', 'image/jpeg', 'image/png']
+        # Security: Allow standard MIME types + octet-stream when extension is verified above
+        allowed_content_types = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'application/octet-stream', '']
         if getattr(doc_file, 'content_type', '').lower() not in allowed_content_types:
-            return Response({'success': False, 'message': 'Invalid file MIME type. Only PDF and JPEG/PNG images are permitted.'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'success': False, 'message': 'Invalid file MIME type. Only PDF and JPG/PNG/WEBP images are permitted.'}, status=status.HTTP_400_BAD_REQUEST)
 
         # Calculate incremental version for this document type
         existing_docs = DealerDocument.objects.filter(dealer=franchise, document_type=doc_type)
@@ -4933,10 +4981,14 @@ class DealerKYCDocumentView(APIView):
             uploaded_by=request.user,
         )
 
-        # Sync franchise regulatory status on FSSAI upload
+        # Sync franchise regulatory status on FSSAI upload via authoritative evaluator
         if doc_type == 'FSSAI_CERTIFICATE':
-            franchise.fssai_verification_status = 'PENDING'
-            franchise.save(update_fields=['fssai_verification_status'])
+            from .fssai_services import evaluate_fssai_submission
+            if doc_number and not franchise.fssai_number:
+                franchise.fssai_number = doc_number
+                franchise.save(update_fields=['fssai_number'])
+            evaluate_fssai_submission(franchise, actor=request.user, doc=doc)
+            doc.refresh_from_db()
 
         doc_view_url = _build_public_doc_url(request, f'/api/accounts/dealers/documents/{doc.id}/view/') if doc.document_file else ''
         doc_download_url = _build_public_doc_url(request, f'/api/accounts/dealers/documents/{doc.id}/download/') if doc.document_file else ''
@@ -4993,7 +5045,13 @@ class DealerKYCVerifyView(APIView):
 
     def patch(self, request, pk):
         doc = get_object_or_404(DealerDocument, pk=pk)
-        new_status = (request.data.get('status') or request.data.get('action') or '').upper()
+        new_status = (
+            request.data.get('status')
+            or request.data.get('action')
+            or request.data.get('decision')
+            or request.data.get('verification_status')
+            or ''
+        ).upper()
         rejection_reason = request.data.get('rejection_reason', '').strip()
         verification_method = request.data.get('verification_method', 'MANUAL_ADMIN_REVIEW').strip()
         notes = request.data.get('notes', '').strip()
@@ -5048,21 +5106,22 @@ class DealerKYCVerifyView(APIView):
 
         # Synchronize franchise FSSAI status if applicable
         if doc.document_type == 'FSSAI_CERTIFICATE':
+            from .fssai_services import perform_admin_fssai_action
             franchise = doc.dealer
-            if new_status == 'VERIFIED':
-                franchise.fssai_verification_status = 'VERIFIED'
-                franchise.fssai_verified_at = now
-                franchise.fssai_verified_by = request.user
-                franchise.fssai_rejection_reason = ''
-            else:
-                franchise.fssai_verification_status = 'REJECTED'
-                franchise.fssai_verified_at = now
-                franchise.fssai_verified_by = request.user
-                franchise.fssai_rejection_reason = rejection_reason
-            franchise.save(update_fields=[
-                'fssai_verification_status', 'fssai_verified_at',
-                'fssai_verified_by', 'fssai_rejection_reason'
-            ])
+            fssai_action = 'mark_verified' if new_status == 'VERIFIED' else 'reject'
+            ok, http_code, err_msg, _ = perform_admin_fssai_action(
+                franchise=franchise,
+                actor=request.user,
+                action=fssai_action,
+                reason=rejection_reason,
+                notes=notes,
+                source=verification_method or 'Document KYC Review',
+            )
+            if not ok:
+                # Roll back document status if FSSAI authoritative check failed
+                doc.verification_status = 'PENDING'
+                doc.save(update_fields=['verification_status'])
+                return Response({'success': False, 'message': err_msg}, status=http_code)
 
         return Response({
             'success': True,
@@ -5153,71 +5212,166 @@ class ProtectedDealerDocumentView(APIView):
 class VerifyFranchiseFSSAIView(APIView):
     """
     Authoritative Admin/Super Admin FSSAI verification endpoint.
-    Performs verification against FoSCoS portal or official external records,
-    records audit trail, updates status, and synchronizes document state.
+    Supports both legacy decisions (VERIFIED, FAILED, MANUAL_REVIEW_REQUIRED)
+    and full workflow actions (retry, mark_verified, request_correction,
+    request_reupload, reject, approve_with_exception, save_note).
     """
     authentication_classes = [JWTAuthentication]
     permission_classes = [IsAdminRole]
 
     def post(self, request, pk):
-        from .fssai_services import record_fssai_verification, compare_fssai_details
+        from .fssai_services import perform_admin_fssai_action, get_fssai_status_category
         franchise = get_object_or_404(FranchiseProfile, pk=pk)
 
-        action = request.data.get('action', '').upper()
-        if action not in ['VERIFIED', 'FAILED', 'MANUAL_REVIEW_REQUIRED']:
-            return Response({
-                'success': False,
-                'message': "Invalid action. Must be 'VERIFIED', 'FAILED', or 'MANUAL_REVIEW_REQUIRED'."
-            }, status=status.HTTP_400_BAD_REQUEST)
+        raw_action = (
+            request.data.get('action')
+            or request.data.get('decision')
+            or request.data.get('status')
+            or ''
+        ).strip()
+        action_map = {
+            'VERIFIED': 'mark_verified',
+            'FAILED': 'reject',
+            'REJECTED': 'reject',
+            'NEEDS_REVIEW': 'under_review',
+            'MANUAL_REVIEW_REQUIRED': 'under_review',
+            'UNDER_REVIEW': 'under_review',
+        }
+        mapped_action = action_map.get(raw_action.upper(), raw_action.lower())
 
-        source = request.data.get('source', 'FoSCoS Portal Manual Review (https://foscos.fssai.gov.in/)').strip()
-        notes = request.data.get('notes', '').strip()
-        reason = request.data.get('reason', '').strip()
-        official_business_name = request.data.get('official_business_name', '').strip()
-        official_reference = request.data.get('official_reference', '').strip()
-        official_expiry_date = request.data.get('official_expiry_date')
-
-        if official_expiry_date:
-            try:
-                franchise.fssai_expiry_date = official_expiry_date
-                franchise.save(update_fields=['fssai_expiry_date'])
-            except Exception:
-                pass
-
-        if official_business_name:
-            matches, mismatch_reason = compare_fssai_details(franchise.business_name, official_business_name)
-            if not matches and action == 'VERIFIED':
-                return Response({
-                    'success': False,
-                    'message': f"Cannot mark as VERIFIED: {mismatch_reason}. Mark as MANUAL_REVIEW_REQUIRED or FAILED instead."
-                }, status=status.HTTP_400_BAD_REQUEST)
-
-        if action == 'FAILED' and not reason:
-            return Response({
-                'success': False,
-                'message': "A rejection/failure reason is required when marking FSSAI as FAILED."
-            }, status=status.HTTP_400_BAD_REQUEST)
-
-        record_fssai_verification(
+        ok, http_code, msg, _ = perform_admin_fssai_action(
             franchise=franchise,
-            new_status=action,
-            verification_source=source,
-            verified_by=request.user,
-            notes=notes,
-            mismatch_reason=reason,
-            official_reference=official_reference,
-            action_taken=f'Admin {action} via {source}'
+            actor=request.user,
+            action=mapped_action,
+            reason=(request.data.get('reason') or request.data.get('rejection_reason') or '').strip(),
+            notes=str(request.data.get('notes') or request.data.get('admin_remarks') or '').strip(),
+            evidence=str(request.data.get('evidence') or request.data.get('exception_evidence') or '').strip(),
+            official_business_name=str(request.data.get('official_business_name') or '').strip(),
+            official_reference=str(request.data.get('official_reference') or '').strip(),
+            official_expiry_date=request.data.get('official_expiry_date') or request.data.get('expiry_date'),
+            exception_expiry_date=request.data.get('exception_expiry_date'),
+            source=str(request.data.get('source') or 'FoSCoS Portal Manual Review (https://foscos.fssai.gov.in/)').strip(),
+            confirm_authoritative_check=request.data.get('confirm_authoritative_check', True),
         )
+        if not ok:
+            return Response({'success': False, 'message': msg}, status=http_code)
 
+        franchise.refresh_from_db()
         return Response({
             'success': True,
-            'message': f"Franchise FSSAI status updated to {action}.",
+            'message': msg,
             'franchise_id': franchise.id,
             'fssai_number': franchise.fssai_number,
             'fssai_verification_status': franchise.fssai_verification_status,
+            'status_category': get_fssai_status_category(franchise.fssai_verification_status),
+            'fssai_exception_approved': franchise.fssai_exception_approved,
             'fssai_verified_at': franchise.fssai_verified_at.isoformat() if franchise.fssai_verified_at else None,
             'fssai_verified_by': request.user.username,
         })
+
+
+def _serialize_fssai_franchise(request, franchise, include_logs=True):
+    from .fssai_services import check_duplicate_fssai, get_fssai_status_category
+    docs = list(DealerDocument.objects.filter(
+        dealer=franchise,
+        document_type='FSSAI_CERTIFICATE'
+    ).order_by('-version', '-uploaded_at'))
+    doc = docs[0] if docs else None
+
+    doc_url = ''
+    doc_download_url = ''
+    if doc and doc.document_file:
+        doc_url = _build_public_doc_url(request, f'/api/accounts/dealers/documents/{doc.id}/view/')
+        doc_download_url = _build_public_doc_url(request, f'/api/accounts/dealers/documents/{doc.id}/download/')
+
+    is_dup, dup = check_duplicate_fssai(franchise.fssai_number, current_franchise_id=franchise.id)
+
+    audit_logs = []
+    if include_logs:
+        audit_logs = [
+            {
+                'id': log.id,
+                'previous_status': log.previous_status,
+                'new_status': log.new_status,
+                'verification_result': log.verification_result or log.new_status,
+                'verification_source': log.verification_source,
+                'mismatch_reason': log.mismatch_reason,
+                'failure_reason': log.failure_reason or log.mismatch_reason,
+                'official_reference': log.official_reference,
+                'notes': log.notes,
+                'admin_remarks': log.admin_remarks or log.notes,
+                'verified_by': log.verified_by.get_full_name() or log.verified_by.username if log.verified_by else 'System',
+                'action_taken': log.action_taken,
+                'document_version': log.document_version,
+                'created_at': log.created_at.isoformat(),
+            }
+            for log in franchise.fssai_audit_logs.all().order_by('-created_at')[:30]
+        ]
+
+    document_versions = [
+        {
+            'id': d.id,
+            'version': d.version,
+            'document_number': d.document_number,
+            'verification_status': d.verification_status,
+            'rejection_reason': d.rejection_reason,
+            'uploaded_at': d.uploaded_at.isoformat() if d.uploaded_at else None,
+            'document_url': _build_public_doc_url(request, f'/api/accounts/dealers/documents/{d.id}/view/') if d.document_file else '',
+            'download_url': _build_public_doc_url(request, f'/api/accounts/dealers/documents/{d.id}/download/') if d.document_file else '',
+        }
+        for d in docs
+    ]
+
+    return {
+        'franchise_id': franchise.id,
+        'id': franchise.id,
+        'application_id': f'FR-{franchise.id}',
+        'application_status': franchise.status,
+        'business_name': franchise.business_name,
+        'owner_name': franchise.user.get_full_name() or franchise.user.username,
+        'phone': getattr(getattr(franchise.user, 'profile', None), 'phone', ''),
+        'email': franchise.user.email,
+        'city': franchise.city,
+        'address': franchise.address,
+        'fssai_number': franchise.fssai_number,
+        'fssai_business_name': franchise.fssai_business_name or franchise.business_name,
+        'fssai_premises_address': franchise.fssai_premises_address or franchise.address,
+        'fssai_state': franchise.fssai_state,
+        'fssai_district': franchise.fssai_district,
+        'fssai_expiry_date': str(franchise.fssai_expiry_date) if franchise.fssai_expiry_date else None,
+        'fssai_verification_status': franchise.fssai_verification_status,
+        'status_category': get_fssai_status_category(franchise.fssai_verification_status),
+        'fssai_verification_source': franchise.fssai_verification_source,
+        'fssai_verified_at': franchise.fssai_verified_at.isoformat() if franchise.fssai_verified_at else None,
+        'fssai_verified_by': franchise.fssai_verified_by.username if franchise.fssai_verified_by else None,
+        'fssai_rejection_reason': franchise.fssai_rejection_reason,
+        'fssai_notes': franchise.fssai_notes,
+        'fssai_verification_attempts': franchise.fssai_verification_attempts,
+        'fssai_last_checked_at': franchise.fssai_last_checked_at.isoformat() if franchise.fssai_last_checked_at else None,
+        'fssai_exception_approved': franchise.fssai_exception_approved,
+        'fssai_exception_reason': franchise.fssai_exception_reason,
+        'fssai_exception_evidence': franchise.fssai_exception_evidence,
+        'fssai_exception_expiry_date': str(franchise.fssai_exception_expiry_date) if franchise.fssai_exception_expiry_date else None,
+        'fssai_exception_approved_by': franchise.fssai_exception_approved_by.username if franchise.fssai_exception_approved_by else None,
+        'fssai_exception_approved_at': franchise.fssai_exception_approved_at.isoformat() if franchise.fssai_exception_approved_at else None,
+        'is_duplicate': is_dup,
+        'duplicate_franchise': f"{dup.business_name} (ID: #{dup.id})" if dup else None,
+        'document': {
+            'id': doc.id,
+            'version': doc.version,
+            'document_type': 'FSSAI_CERTIFICATE',
+            'document_number': doc.document_number or franchise.fssai_number,
+            'document_url': doc_url,
+            'download_url': doc_download_url,
+            'verification_status': doc.verification_status,
+            'rejection_reason': doc.rejection_reason,
+            'uploaded_at': doc.uploaded_at.isoformat() if doc.uploaded_at else None,
+        } if doc else None,
+        'document_versions': document_versions,
+        'official_verification_link': 'https://foscos.fssai.gov.in/',
+        'audit_logs': audit_logs,
+        'created_at': franchise.created_at.isoformat() if getattr(franchise, 'created_at', None) else None,
+    }
 
 
 class FranchiseFSSAIDetailView(APIView):
@@ -5228,72 +5382,177 @@ class FranchiseFSSAIDetailView(APIView):
     permission_classes = [IsAdminRole]
 
     def get(self, request, pk):
-        from .fssai_services import check_duplicate_fssai
         franchise = get_object_or_404(FranchiseProfile, pk=pk)
+        data = _serialize_fssai_franchise(request, franchise, include_logs=True)
+        data['success'] = True
+        return Response(data)
 
-        doc = DealerDocument.objects.filter(
-            dealer=franchise,
-            document_type='FSSAI_CERTIFICATE'
-        ).first()
 
-        doc_url = ''
-        if doc and doc.document_file:
-            doc_url = _build_public_doc_url(request, f'/api/accounts/dealers/documents/{doc.id}/view/')
+class FSSAIReviewQueueView(APIView):
+    """
+    Dedicated Admin FSSAI Verification Review Queue endpoint.
+    Supports status filtering (ALL, NEEDS_ACTION, PROBLEM, TECHNICAL_UNAVAILABLE, or specific status)
+    and search across business name, owner, city, and FSSAI number.
+    """
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsAdminRole]
+    permission_module = 'dealers'
+    permission_action = 'view'
 
-        is_dup, dup = check_duplicate_fssai(franchise.fssai_number, current_franchise_id=franchise.id)
+    def get(self, request):
+        from django.db.models import Q
+        from .fssai_services import PROBLEM_STATUSES, TECHNICAL_UNAVAILABLE_STATUSES
 
-        audit_logs = [
-            {
-                'id': log.id,
-                'previous_status': log.previous_status,
-                'new_status': log.new_status,
-                'verification_source': log.verification_source,
-                'mismatch_reason': log.mismatch_reason,
-                'official_reference': log.official_reference,
-                'notes': log.notes,
-                'verified_by': log.verified_by.get_full_name() or log.verified_by.username if log.verified_by else 'System',
-                'action_taken': log.action_taken,
-                'created_at': log.created_at.isoformat(),
-            }
-            for log in franchise.fssai_audit_logs.all().order_by('-created_at')[:20]
-        ]
+        status_filter = (request.query_params.get('status') or 'ALL').strip().upper()
+        search = (request.query_params.get('search') or '').strip()
 
+        all_franchises = FranchiseProfile.objects.select_related(
+            'user', 'user__profile', 'fssai_verified_by', 'fssai_exception_approved_by'
+        ).prefetch_related('fssai_audit_logs', 'fssai_audit_logs__verified_by').order_by('-updated_at', '-id')
+
+        if search:
+            all_franchises = all_franchises.filter(
+                Q(business_name__icontains=search)
+                | Q(fssai_number__icontains=search)
+                | Q(fssai_business_name__icontains=search)
+                | Q(city__icontains=search)
+                | Q(user__username__icontains=search)
+                | Q(user__first_name__icontains=search)
+                | Q(user__last_name__icontains=search)
+            )
+
+        items_all = list(all_franchises)
+        summary = {
+            'ALL': len(items_all),
+            'NEEDS_ACTION': 0,
+            'VERIFIED': 0,
+            'APPROVED_WITH_EXCEPTION': 0,
+            'UNDER_REVIEW': 0,
+            'PENDING_VERIFICATION': 0,
+            'VERIFICATION_SERVICE_UNAVAILABLE': 0,
+            'INVALID_CERTIFICATE': 0,
+            'EXPIRED': 0,
+            'DOCUMENT_UNREADABLE': 0,
+            'BUSINESS_DETAILS_MISMATCH': 0,
+            'CORRECTION_REQUIRED': 0,
+            'REJECTED': 0,
+            'NOT_SUBMITTED': 0,
+        }
+        for fr in items_all:
+            st = (fr.fssai_verification_status or 'PENDING_VERIFICATION').upper()
+            summary[st] = summary.get(st, 0) + 1
+            if st not in {'VERIFIED', 'APPROVED_WITH_EXCEPTION'}:
+                summary['NEEDS_ACTION'] += 1
+
+        if status_filter == 'ALL':
+            filtered = items_all
+        elif status_filter == 'NEEDS_ACTION':
+            filtered = [f for f in items_all if (f.fssai_verification_status or '').upper() not in {'VERIFIED', 'APPROVED_WITH_EXCEPTION'}]
+        elif status_filter == 'PROBLEM':
+            filtered = [f for f in items_all if (f.fssai_verification_status or '').upper() in PROBLEM_STATUSES]
+        elif status_filter == 'TECHNICAL_UNAVAILABLE':
+            filtered = [f for f in items_all if (f.fssai_verification_status or '').upper() in TECHNICAL_UNAVAILABLE_STATUSES]
+        else:
+            filtered = [f for f in items_all if (f.fssai_verification_status or '').upper() == status_filter]
+
+        results = [_serialize_fssai_franchise(request, fr, include_logs=True) for fr in filtered]
         return Response({
             'success': True,
-            'franchise_id': franchise.id,
-            'business_name': franchise.business_name,
-            'owner_name': franchise.user.get_full_name() or franchise.user.username,
-            'phone': getattr(getattr(franchise.user, 'profile', None), 'phone', ''),
-            'email': franchise.user.email,
-            'city': franchise.city,
-            'address': franchise.address,
-            'fssai_number': franchise.fssai_number,
-            'fssai_business_name': franchise.fssai_business_name or franchise.business_name,
-            'fssai_premises_address': franchise.fssai_premises_address or franchise.address,
-            'fssai_state': franchise.fssai_state,
-            'fssai_district': franchise.fssai_district,
-            'fssai_expiry_date': str(franchise.fssai_expiry_date) if franchise.fssai_expiry_date else None,
-            'fssai_verification_status': franchise.fssai_verification_status,
-            'fssai_verification_source': franchise.fssai_verification_source,
-            'fssai_verified_at': franchise.fssai_verified_at.isoformat() if franchise.fssai_verified_at else None,
-            'fssai_verified_by': franchise.fssai_verified_by.username if franchise.fssai_verified_by else None,
-            'fssai_rejection_reason': franchise.fssai_rejection_reason,
-            'fssai_notes': franchise.fssai_notes,
-            'fssai_verification_attempts': franchise.fssai_verification_attempts,
-            'is_duplicate': is_dup,
-            'duplicate_franchise': f"{dup.business_name} (ID: #{dup.id})" if dup else None,
-            'document': {
-                'id': doc.id if doc else None,
-                'document_type': 'FSSAI_CERTIFICATE',
-                'document_number': doc.document_number if doc else franchise.fssai_number,
-                'document_url': doc_url,
-                'verification_status': doc.verification_status if doc else 'PENDING',
-                'rejection_reason': doc.rejection_reason if doc else '',
-                'uploaded_at': doc.uploaded_at.isoformat() if doc else None,
-            } if doc else None,
-            'official_verification_link': 'https://foscos.fssai.gov.in/',
-            'audit_logs': audit_logs,
+            'summary': summary,
+            'count': len(results),
+            'results': results,
         })
+
+
+class FSSAIReviewActionView(APIView):
+    """
+    Role-gated Admin FSSAI review action endpoint:
+    POST /api/accounts/fssai/<franchise_id>/review/
+    """
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsAdminRole]
+    permission_module = 'dealers'
+    permission_action = 'approve'
+
+    def post(self, request, pk):
+        from .fssai_services import perform_admin_fssai_action, get_fssai_status_category
+        franchise = get_object_or_404(FranchiseProfile, pk=pk)
+        action = str(request.data.get('action') or '').strip()
+        if not action:
+            return Response({'success': False, 'message': 'action is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        ok, http_code, msg, log = perform_admin_fssai_action(
+            franchise=franchise,
+            actor=request.user,
+            action=action,
+            reason=str(request.data.get('reason') or request.data.get('rejection_reason') or '').strip(),
+            notes=str(request.data.get('notes') or request.data.get('admin_remarks') or '').strip(),
+            evidence=str(request.data.get('evidence') or request.data.get('exception_evidence') or '').strip(),
+            official_business_name=str(request.data.get('official_business_name') or '').strip(),
+            official_reference=str(request.data.get('official_reference') or '').strip(),
+            official_expiry_date=request.data.get('official_expiry_date') or request.data.get('expiry_date'),
+            exception_expiry_date=request.data.get('exception_expiry_date'),
+            source=str(request.data.get('source') or 'FoSCoS Admin Review Queue').strip(),
+            confirm_authoritative_check=request.data.get('confirm_authoritative_check', True),
+        )
+        if not ok:
+            return Response({'success': False, 'message': msg}, status=http_code)
+
+        franchise.refresh_from_db()
+        return Response({
+            'success': True,
+            'message': msg,
+            'data': _serialize_fssai_franchise(request, franchise, include_logs=True),
+            'status_category': get_fssai_status_category(franchise.fssai_verification_status),
+            'log_id': log.id if log else None,
+        })
+
+
+class FranchiseFSSAIReuploadView(APIView):
+    """
+    Authenticated replacement FSSAI certificate upload endpoint:
+    POST /api/accounts/fssai/reupload/
+    Franchise users can upload only for their own FranchiseProfile; Admins may specify franchise_id.
+    """
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        from .fssai_services import handle_fssai_replacement_upload, is_authorized_fssai_admin
+
+        franchise_id = request.data.get('franchise_id')
+        if franchise_id and is_authorized_fssai_admin(request.user):
+            franchise = get_object_or_404(FranchiseProfile, pk=franchise_id)
+        else:
+            franchise = getattr(request.user, 'franchise_profile', None)
+            if not franchise:
+                return Response({'success': False, 'message': 'Franchise profile not found.'}, status=status.HTTP_403_FORBIDDEN)
+            if franchise_id and str(franchise_id) != str(franchise.id):
+                return Response({'success': False, 'message': 'You can only upload certificates for your own franchise.'}, status=status.HTTP_403_FORBIDDEN)
+
+        uploaded_file = request.FILES.get('document_file') or request.FILES.get('file') or request.FILES.get('certificate')
+        fssai_number = request.data.get('fssai_number')
+        expiry_date = request.data.get('fssai_expiry_date') or request.data.get('expiry_date')
+
+        ok, http_code, msg, new_doc, _ = handle_fssai_replacement_upload(
+            franchise=franchise,
+            uploaded_file=uploaded_file,
+            actor=request.user,
+            fssai_number=fssai_number,
+            expiry_date=expiry_date,
+        )
+        if not ok:
+            return Response({'success': False, 'message': msg}, status=http_code)
+
+        franchise.refresh_from_db()
+        return Response({
+            'success': True,
+            'message': msg,
+            'fssai_verification_status': franchise.fssai_verification_status,
+            'document_id': new_doc.id if new_doc else None,
+            'version': new_doc.version if new_doc else None,
+            'data': _serialize_fssai_franchise(request, franchise, include_logs=True),
+        }, status=http_code)
 
 
 class SuperAdminSeedDemoDataView(APIView):

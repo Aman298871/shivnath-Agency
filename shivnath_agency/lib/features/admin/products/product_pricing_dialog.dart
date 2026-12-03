@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/repositories/product_repository.dart';
+import '../../../core/services/gst_config_service.dart';
 import '../../../core/widgets/app_toast.dart';
 
 class ProductPricingDialog extends StatefulWidget {
@@ -86,8 +87,19 @@ class _ProductPricingDialogState extends State<ProductPricingDialog> {
       text: (p['discount_price'] ?? '0.0').toString(),
     );
     _gstCtrl = TextEditingController(
-      text: (p['gst'] ?? p['gst_rate'] ?? '18').toString(),
+      text: (p['gst'] ?? p['gst_rate'] ?? '').toString(),
     );
+    if (_gstCtrl.text.trim().isEmpty) {
+      GstConfigService().getActiveConfig().then((cfg) {
+        if (mounted && _gstCtrl.text.trim().isEmpty) {
+          setState(() {
+            _gstCtrl.text = cfg.effectiveGstRate.truncateToDouble() == cfg.effectiveGstRate
+                ? cfg.effectiveGstRate.toInt().toString()
+                : cfg.effectiveGstRate.toStringAsFixed(2);
+          });
+        }
+      });
+    }
 
     _unit = p['unit']?.toString() ?? 'Bottle';
     if (!_unitOptions.contains(_unit)) {

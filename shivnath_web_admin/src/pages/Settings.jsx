@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Building2, Users, Shield, Bell, Settings as SettingsIcon, Save, RefreshCw, Database } from 'lucide-react';
+import { Building2, Shield, Bell, Settings as SettingsIcon, Save, Database, QrCode, Download, Printer, Copy, Truck, Plus, Trash2, Edit3, ArrowUp, ArrowDown, Calculator } from 'lucide-react';
+import QRCode from 'qrcode';
 import apiClient from '../api/client';
 import { invalidateGstConfigCache } from '../utils/gstConfig';
 
@@ -41,6 +42,40 @@ export default function Settings() {
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
   const [backingUp, setBackingUp] = useState(false);
+  const qrCanvasRef = useRef(null);
+  const [appQrCfg, setAppQrCfg] = useState({
+    app_link_url: 'https://api.shivnathagencies.com/app',
+    play_store_url: 'https://play.google.com/store/apps/details?id=com.shivnath.waterwala',
+    android_package_name: 'com.shivnath.waterwala',
+    sha256_fingerprints: '',
+  });
+  const [savingQrCfg, setSavingQrCfg] = useState(false);
+
+  // Urgent Delivery & Distance-Based Pricing State
+  const [urgentCfg, setUrgentCfg] = useState({
+    is_enabled: true,
+    pricing_method: 'SLAB',
+    fixed_charge: '50.00',
+    base_charge: '50.00',
+    per_km_charge: '15.00',
+    min_charge: '50.00',
+    max_charge: '500.00',
+    max_urgent_radius_km: '50.00',
+    min_order_amount: '0.00',
+    currency: 'INR',
+    allowed_for_customers: true,
+    allowed_for_franchises: true,
+    distance_method: 'HAVERSINE',
+    reference_rule: 'CUSTOMER_REGISTERED_GPS',
+    slabs: [],
+    audit_logs: [],
+  });
+  const [savingUrgentCfg, setSavingUrgentCfg] = useState(false);
+  const [urgentError, setUrgentError] = useState('');
+  const [slabForm, setSlabForm] = useState({ id: null, min_distance_km: '', max_distance_km: '', charge_amount: '', description: '', is_active: true });
+  const [previewDistance, setPreviewDistance] = useState('4.5');
+  const [previewResult, setPreviewResult] = useState(null);
+  const [previewError, setPreviewError] = useState('');
 
   const loadSettings = useCallback(async () => {
     try {
@@ -57,6 +92,14 @@ export default function Settings() {
       if (Array.isArray(data.gst_audit_logs || res.data?.gst_audit_logs)) {
         setGstAuditLogs(data.gst_audit_logs || res.data?.gst_audit_logs || []);
       }
+      const qrRes = await apiClient.get('/api/accounts/app-qr-config/').catch(() => null);
+      if (qrRes?.data?.config) {
+        setAppQrCfg(qrRes.data.config);
+      }
+      const urgRes = await apiClient.get('/api/billing/delivery/urgent-config/').catch(() => null);
+      if (urgRes?.data?.config) {
+        setUrgentCfg(urgRes.data.config);
+      }
     } catch (err) {
       console.warn('Company profile load error:', err);
     }
@@ -65,6 +108,139 @@ export default function Settings() {
   useEffect(() => {
     loadSettings();
   }, [loadSettings]);
+
+  useEffect(() => {
+    if (activeTab === 'app_qr' && qrCanvasRef.current && appQrCfg.app_link_url) {
+      QRCode.toCanvas(qrCanvasRef.current, appQrCfg.app_link_url, {
+        width: 260,
+        margin: 2,
+        color: { dark: '#0f172a', light: '#ffffff' },
+      }).catch(() => {});
+    }
+  }, [activeTab, appQrCfg.app_link_url]);
+
+  const handleSaveAppQrConfig = async (e) => {
+    e.preventDefault();
+    setSavingQrCfg(true);
+    setSavedMsg('');
+    try {
+      const res = await apiClient.put('/api/accounts/app-qr-config/', appQrCfg);
+      if (res.data?.config) setAppQrCfg(res.data.config);
+      setSavedMsg('Official App QR & App Links configuration saved.');
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to save App QR configuration.');
+    } finally {
+      setSavingQrCfg(false);
+    }
+  };
+
+  const handleDownloadAppQrPng = () => {
+    if (!qrCanvasRef.current) return;
+    const url = qrCanvasRef.current.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'water-wala-app-qr.png';
+    a.click();
+  };
+
+  const handlePrintAppQr = () => {
+    if (!qrCanvasRef.current) return;
+    const dataUrl = qrCanvasRef.current.toDataURL('image/png');
+    const w = window.open('', '_blank', 'width=600,height=760');
+    if (!w) return;
+    w.document.write(`<!doctype html><html><head><title>Water Wala App QR</title></head>
+      <body style="font-family:sans-serif;text-align:center;padding:40px;">
+        <h1 style="margin-bottom:6px;color:#0f172a;">WATER WALA — SHIVNATH AGENCY</h1>
+        <p style="color:#475569;margin-bottom:24px;">Scan to open or install the Water Wala Android App</p>
+        <img src="${dataUrl}" style="width:280px;height:280px;border:1px solid #cbd5e1;padding:12px;border-radius:16px;" />
+        <p style="margin-top:16px;font-size:13px;color:#334155;">${appQrCfg.app_link_url}</p>
+        <script>window.onload=function(){window.print();}</script>
+      </body></html>`);
+    w.document.close();
+  };
+
+  const handleSaveUrgentConfig = async (e) => {
+    e.preventDefault();
+    setSavingUrgentCfg(true);
+    setUrgentError('');
+    setSavedMsg('');
+    try {
+      const res = await apiClient.put('/api/billing/delivery/urgent-config/', urgentCfg);
+      if (res.data?.config) setUrgentCfg(res.data.config);
+      setSavedMsg('Urgent Order & Distance-Based Delivery settings saved.');
+    } catch (err) {
+      setUrgentError(err.response?.data?.message || 'Failed to save urgent delivery settings.');
+    } finally {
+      setSavingUrgentCfg(false);
+    }
+  };
+
+  const handleSaveSlab = async (e) => {
+    e.preventDefault();
+    setUrgentError('');
+    setSavedMsg('');
+    try {
+      if (slabForm.id) {
+        await apiClient.put(`/api/billing/delivery/urgent-slabs/${slabForm.id}/`, slabForm);
+        setSavedMsg('Distance slab updated.');
+      } else {
+        await apiClient.post('/api/billing/delivery/urgent-slabs/', slabForm);
+        setSavedMsg('Distance slab added.');
+      }
+      setSlabForm({ id: null, min_distance_km: '', max_distance_km: '', charge_amount: '', description: '', is_active: true });
+      await loadSettings();
+    } catch (err) {
+      setUrgentError(err.response?.data?.message || 'Failed to save slab.');
+    }
+  };
+
+  const handleToggleSlab = async (slab) => {
+    setUrgentError('');
+    try {
+      await apiClient.patch(`/api/billing/delivery/urgent-slabs/${slab.id}/`, { is_active: !slab.is_active });
+      await loadSettings();
+    } catch (err) {
+      setUrgentError(err.response?.data?.message || 'Failed to toggle slab.');
+    }
+  };
+
+  const handleReorderSlab = async (idx, dir) => {
+    const slabs = [...(urgentCfg.slabs || [])];
+    const targetIdx = idx + dir;
+    if (targetIdx < 0 || targetIdx >= slabs.length) return;
+    try {
+      await apiClient.patch(`/api/billing/delivery/urgent-slabs/${slabs[idx].id}/`, { sort_order: targetIdx + 1 });
+      await apiClient.patch(`/api/billing/delivery/urgent-slabs/${slabs[targetIdx].id}/`, { sort_order: idx + 1 });
+      await loadSettings();
+    } catch (err) {
+      setUrgentError(err.response?.data?.message || 'Failed to reorder slab.');
+    }
+  };
+
+  const handleDeleteSlab = async (slab) => {
+    if (!window.confirm(`Delete distance slab ${slab.min_distance_km}–${slab.max_distance_km} km (₹${slab.charge_amount})?`)) return;
+    setUrgentError('');
+    try {
+      await apiClient.delete(`/api/billing/delivery/urgent-slabs/${slab.id}/`);
+      setSavedMsg('Distance slab deleted.');
+      await loadSettings();
+    } catch (err) {
+      setUrgentError(err.response?.data?.message || 'Failed to delete slab.');
+    }
+  };
+
+  const handlePreviewUrgentDistance = async () => {
+    setPreviewError('');
+    setPreviewResult(null);
+    try {
+      const res = await apiClient.post('/api/billing/delivery/urgent-preview/', {
+        test_distance_km: previewDistance,
+      });
+      setPreviewResult(res.data);
+    } catch (err) {
+      setPreviewError(err.response?.data?.message || 'Distance is not eligible.');
+    }
+  };
 
   const handleSaveProfile = async (e) => {
     e.preventDefault();
@@ -128,6 +304,8 @@ export default function Settings() {
         {[
           { id: 'business', label: 'Business Profile', icon: Building2 },
           { id: 'system', label: 'GST & System Rules', icon: SettingsIcon },
+          { id: 'delivery', label: 'Delivery Settings', icon: Truck },
+          { id: 'app_qr', label: 'Download App QR Code', icon: QrCode },
           { id: 'roles', label: 'Roles & Permissions', icon: Shield },
           { id: 'notifications', label: 'Notification Alerts', icon: Bell },
         ].map((t) => {
@@ -339,6 +517,250 @@ export default function Settings() {
         </div>
       )}
 
+      {activeTab === 'delivery' && (
+        <div className="space-y-6 text-xs">
+          {urgentError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 font-semibold text-rose-700">
+              {urgentError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Main Controls */}
+            <form onSubmit={handleSaveUrgentConfig} className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Urgent Order & Distance-Based Pricing</h3>
+                  <p className="text-slate-500">Reference Point: Customer Registered GPS ({urgentCfg.distance_method || 'HAVERSINE'})</p>
+                </div>
+                <label className="inline-flex items-center gap-2 font-bold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(urgentCfg.is_enabled)}
+                    onChange={(e) => setUrgentCfg({ ...urgentCfg, is_enabled: e.target.checked })}
+                  />
+                  <span>Enable Urgent Orders Globally</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Pricing Method</label>
+                  <select
+                    value={urgentCfg.pricing_method || 'SLAB'}
+                    onChange={(e) => setUrgentCfg({ ...urgentCfg, pricing_method: e.target.value })}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2"
+                  >
+                    <option value="SLAB">Distance Slabs</option>
+                    <option value="FIXED">Fixed Charge</option>
+                    <option value="BASE_PLUS_PER_KM">Base + Per-KM</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Max Eligible Distance (km)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={urgentCfg.max_urgent_radius_km ?? ''}
+                    onChange={(e) => setUrgentCfg({ ...urgentCfg, max_urgent_radius_km: e.target.value })}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Min Order Amount ({urgentCfg.currency || 'INR'})</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={urgentCfg.min_order_amount ?? '0.00'}
+                    onChange={(e) => setUrgentCfg({ ...urgentCfg, min_order_amount: e.target.value })}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Fixed / Default Charge (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={urgentCfg.fixed_charge ?? '50.00'}
+                    onChange={(e) => setUrgentCfg({ ...urgentCfg, fixed_charge: e.target.value })}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Base Charge (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={urgentCfg.base_charge ?? '50.00'}
+                    onChange={(e) => setUrgentCfg({ ...urgentCfg, base_charge: e.target.value })}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Per-KM Charge (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={urgentCfg.per_km_charge ?? '15.00'}
+                    onChange={(e) => setUrgentCfg({ ...urgentCfg, per_km_charge: e.target.value })}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-6 pt-1">
+                <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(urgentCfg.allowed_for_customers)}
+                    onChange={(e) => setUrgentCfg({ ...urgentCfg, allowed_for_customers: e.target.checked })}
+                  />
+                  <span>Allow for Customer Orders</span>
+                </label>
+                <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(urgentCfg.allowed_for_franchises)}
+                    onChange={(e) => setUrgentCfg({ ...urgentCfg, allowed_for_franchises: e.target.checked })}
+                  />
+                  <span>Allow for Franchise Orders</span>
+                </label>
+              </div>
+
+              <button type="submit" disabled={savingUrgentCfg} className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 font-bold text-white hover:bg-sky-700 cursor-pointer">
+                <Save className="h-4 w-4" />
+                <span>{savingUrgentCfg ? 'Saving...' : 'Save Delivery Settings'}</span>
+              </button>
+            </form>
+
+            {/* Admin Preview & Calculator */}
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+              <div className="flex items-center gap-2">
+                <Calculator className="h-4 w-4 text-sky-600" />
+                <h3 className="text-sm font-bold text-slate-900">Admin Distance Preview</h3>
+              </div>
+              <p className="text-slate-500">Test any distance against active backend rules & slabs.</p>
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  step="0.01"
+                  value={previewDistance}
+                  onChange={(e) => setPreviewDistance(e.target.value)}
+                  placeholder="Distance (km)"
+                  className="flex-1 rounded-lg border border-slate-200 px-3 py-2"
+                />
+                <button
+                  type="button"
+                  onClick={handlePreviewUrgentDistance}
+                  className="rounded-lg bg-slate-900 px-3.5 py-2 font-bold text-white cursor-pointer"
+                >
+                  Calculate
+                </button>
+              </div>
+              {previewResult && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 space-y-1 text-emerald-900">
+                  <p className="font-bold">Eligible: YES ({previewResult.distance_km} km)</p>
+                  <p>Urgent Fee: <span className="font-bold">₹{previewResult.urgent_delivery_fee}</span></p>
+                  <p>Matched Rule: {previewResult.slab_label || previewResult.pricing_method}</p>
+                </div>
+              )}
+              {previewError && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-rose-800 font-semibold">
+                  Eligible: NO — {previewError}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Distance-Based Pricing Slabs */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+            <h3 className="text-sm font-bold text-slate-900">Distance-Based Pricing Slabs</h3>
+            <form onSubmit={handleSaveSlab} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3 items-end bg-slate-50 p-3 rounded-xl border border-slate-200">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Min (km)</label>
+                <input type="number" step="0.01" required value={slabForm.min_distance_km} onChange={(e) => setSlabForm({ ...slabForm, min_distance_km: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5" />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Max (km)</label>
+                <input type="number" step="0.01" required value={slabForm.max_distance_km} onChange={(e) => setSlabForm({ ...slabForm, max_distance_km: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5" />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Charge (₹)</label>
+                <input type="number" step="0.01" required value={slabForm.charge_amount} onChange={(e) => setSlabForm({ ...slabForm, charge_amount: e.target.value })} className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5" />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block font-semibold text-slate-700 mb-1">Description / Note</label>
+                <input type="text" value={slabForm.description} onChange={(e) => setSlabForm({ ...slabForm, description: e.target.value })} placeholder="e.g. Above 3–5 km" className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5" />
+              </div>
+              <div className="flex gap-2">
+                <button type="submit" className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-2 font-bold text-white cursor-pointer">
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{slabForm.id ? 'Update' : 'Add Slab'}</span>
+                </button>
+                {slabForm.id && (
+                  <button type="button" onClick={() => setSlabForm({ id: null, min_distance_km: '', max_distance_km: '', charge_amount: '', description: '', is_active: true })} className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold">
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </form>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead className="border-b border-slate-200 text-slate-500 uppercase text-[10px]">
+                  <tr>
+                    <th className="py-2">Order</th>
+                    <th className="py-2">Distance Range</th>
+                    <th className="py-2">Urgent Charge</th>
+                    <th className="py-2">Description</th>
+                    <th className="py-2">Status</th>
+                    <th className="py-2 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(urgentCfg.slabs || []).map((s, idx) => (
+                    <tr key={s.id}>
+                      <td className="py-2.5 flex items-center gap-1">
+                        <button type="button" onClick={() => handleReorderSlab(idx, -1)} className="p-1 rounded hover:bg-slate-100"><ArrowUp className="h-3.5 w-3.5" /></button>
+                        <button type="button" onClick={() => handleReorderSlab(idx, 1)} className="p-1 rounded hover:bg-slate-100"><ArrowDown className="h-3.5 w-3.5" /></button>
+                      </td>
+                      <td className="py-2.5 font-bold text-slate-800">{s.min_distance_km} – {s.max_distance_km} km</td>
+                      <td className="py-2.5 font-bold text-emerald-700">₹{s.charge_amount}</td>
+                      <td className="py-2.5 text-slate-600">{s.description || '-'}</td>
+                      <td className="py-2.5">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleSlab(s)}
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-bold cursor-pointer ${s.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'}`}
+                        >
+                          {s.is_active ? 'Active' : 'Disabled'}
+                        </button>
+                      </td>
+                      <td className="py-2.5 text-right space-x-2">
+                        <button
+                          type="button"
+                          onClick={() => setSlabForm({ id: s.id, min_distance_km: s.min_distance_km, max_distance_km: s.max_distance_km, charge_amount: s.charge_amount, description: s.description || '', is_active: s.is_active })}
+                          className="inline-flex items-center gap-1 text-sky-700 font-semibold hover:underline cursor-pointer"
+                        >
+                          <Edit3 className="h-3.5 w-3.5" /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSlab(s)}
+                          className="inline-flex items-center gap-1 text-rose-600 font-semibold hover:underline cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Delete
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
       {activeTab === 'roles' && (
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm text-xs space-y-4">
           <div className="flex items-center justify-between">
@@ -393,6 +815,103 @@ export default function Settings() {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {activeTab === 'app_qr' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm flex flex-col items-center text-center space-y-4">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">Official Water Wala App QR</h3>
+              <p className="text-xs text-slate-500 mt-1">
+                Opens Water Wala directly if installed, or redirects to Google Play Store if not installed.
+              </p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-inner">
+              <canvas ref={qrCanvasRef} />
+            </div>
+            <p className="text-xs font-mono text-slate-700 break-all">{appQrCfg.app_link_url}</p>
+            <div className="flex flex-wrap justify-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={handleDownloadAppQrPng}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 cursor-pointer"
+              >
+                <Download className="h-4 w-4" />
+                <span>Download PNG</span>
+              </button>
+              <button
+                type="button"
+                onClick={handlePrintAppQr}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <Printer className="h-4 w-4" />
+                <span>Print Poster</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(appQrCfg.app_link_url);
+                  setSavedMsg('Copied official App Redirect URL to clipboard.');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <Copy className="h-4 w-4" />
+                <span>Copy URL</span>
+              </button>
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveAppQrConfig} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4 text-xs">
+            <h3 className="text-sm font-bold text-slate-900">Central Redirect & Android App Links Config</h3>
+            <div>
+              <label className="block font-semibold text-slate-700">Official App Link URL (Encoded in QR)</label>
+              <input
+                type="url"
+                required
+                value={appQrCfg.app_link_url}
+                onChange={(e) => setAppQrCfg({ ...appQrCfg, app_link_url: e.target.value })}
+                className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700">Google Play Store Destination (Fallback)</label>
+              <input
+                type="url"
+                required
+                value={appQrCfg.play_store_url}
+                onChange={(e) => setAppQrCfg({ ...appQrCfg, play_store_url: e.target.value })}
+                className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700">Android Package Name</label>
+              <input
+                type="text"
+                required
+                value={appQrCfg.android_package_name}
+                onChange={(e) => setAppQrCfg({ ...appQrCfg, android_package_name: e.target.value })}
+                className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700">SHA-256 Certificate Fingerprints (for assetlinks.json)</label>
+              <textarea
+                rows={2}
+                placeholder="AA:BB:CC:..., 11:22:33:..."
+                value={appQrCfg.sha256_fingerprints}
+                onChange={(e) => setAppQrCfg({ ...appQrCfg, sha256_fingerprints: e.target.value })}
+                className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={savingQrCfg}
+              className="rounded-xl bg-sky-600 px-5 py-2.5 font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
+            >
+              {savingQrCfg ? 'Saving...' : 'Save App QR Configuration'}
+            </button>
+          </form>
         </div>
       )}
 

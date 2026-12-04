@@ -14,6 +14,7 @@ class Order(models.Model):
         ('manufacturing', 'Manufacturing / In Production'),
         ('on_hold', 'On Hold'),
         ('dispatch', 'Dispatch / In Transit'),
+        ('out_for_delivery', 'Out for Delivery'),
         ('delivered', 'Delivered'),
         ('payment_collection', 'Payment Collection'),
         ('cancelled', 'Cancelled'),
@@ -28,9 +29,14 @@ class Order(models.Model):
     ]
 
     PAYMENT_CHOICES = [
-        ('pending', 'Pending'),
-        ('partial', 'Partial'),
-        ('paid', 'Paid'),
+        ('pending', 'Payment Pending'),
+        ('initiated', 'Payment Initiated'),
+        ('paid', 'Payment Received'),
+        ('partial', 'Partially Paid'),
+        ('failed', 'Payment Failed'),
+        ('refund_initiated', 'Refund Initiated'),
+        ('partially_refunded', 'Partially Refunded'),
+        ('refunded', 'Refunded'),
     ]
 
     franchise_name = models.CharField(
@@ -77,7 +83,7 @@ class Order(models.Model):
     )
 
     payment_status = models.CharField(
-        max_length=20,
+        max_length=30,
         choices=PAYMENT_CHOICES,
         default='pending',
     )
@@ -421,6 +427,61 @@ class Order(models.Model):
         default=False,
         help_text="Flag indicating finished stock is insufficient and fresh production run is required"
     )
+
+    is_urgent = models.BooleanField(
+        default=False,
+        help_text="True if customer selected urgent delivery"
+    )
+    urgent_delivery_fee = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        help_text="Distance-based urgent delivery fee calculated from customer registered GPS"
+    )
+    urgent_distance_km = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Distance in km between customer registered GPS and order delivery GPS"
+    )
+    urgent_slab_label = models.CharField(
+        max_length=120,
+        blank=True,
+        default='',
+        help_text="Snapshot of applied urgent delivery slab/rule at order placement"
+    )
+    urgent_pricing_rule = models.CharField(
+        max_length=40,
+        blank=True,
+        default='',
+        help_text="Snapshot of pricing method (SLAB / FIXED / BASE_PLUS_PER_KM)"
+    )
+    qr_token = models.CharField(
+        max_length=64,
+        unique=True,
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Opaque non-sensitive QR identifier for order tracking"
+    )
+    idempotency_key = models.CharField(
+        max_length=100,
+        unique=True,
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Client-provided idempotency key to prevent duplicate orders"
+    )
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancelled_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='cancelled_orders',
+    )
+    cancellation_reason = models.TextField(blank=True, default='')
 
     manufacturing_batch = models.ForeignKey(
         'inventory.ProductionBatch',

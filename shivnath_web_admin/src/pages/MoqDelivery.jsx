@@ -84,17 +84,46 @@ export default function MoqDelivery() {
   const [simLng, setSimLng] = useState('81.6300');
   const [simResult, setSimResult] = useState(null);
 
+  // Urgent Delivery Config State
+  const [urgentCfg, setUrgentCfg] = useState({
+    is_enabled: true,
+    base_charge: '50.00',
+    per_km_charge: '15.00',
+    min_charge: '50.00',
+    max_charge: '500.00',
+    max_urgent_radius_km: '50.00',
+  });
+  const [savingUrgent, setSavingUrgent] = useState(false);
+  const [urgentMsg, setUrgentMsg] = useState('');
+
+  const handleSaveUrgentConfig = async (e) => {
+    e.preventDefault();
+    setSavingUrgent(true);
+    setUrgentMsg('');
+    try {
+      const res = await apiClient.put('/api/billing/delivery/urgent-config/', urgentCfg);
+      if (res.data?.config) setUrgentCfg(res.data.config);
+      setUrgentMsg('Urgent delivery configuration saved.');
+    } catch (err) {
+      setUrgentMsg(err.response?.data?.message || err.message || 'Failed to save urgent config.');
+    } finally {
+      setSavingUrgent(false);
+    }
+  };
+
   const fetchData = async () => {
     try {
       setIsLoading(true);
-      const [rulesRes, prodsRes, originRes, bandsRes, catsRes, franchisesRes] = await Promise.all([
+      const [rulesRes, prodsRes, originRes, bandsRes, catsRes, franchisesRes, urgentRes] = await Promise.all([
         apiClient.get('/api/products/packaging-rules/'),
         apiClient.get('/api/products/'),
         apiClient.get('/api/billing/delivery/origin/'),
         apiClient.get('/api/billing/delivery/bands/'),
         apiClient.get('/api/products/categories/').catch(() => ({ data: [] })),
         apiClient.get('/api/accounts/franchises/').catch(() => ({ data: [] })),
+        apiClient.get('/api/billing/delivery/urgent-config/').catch(() => ({ data: {} })),
       ]);
+      if (urgentRes.data?.config) setUrgentCfg(urgentRes.data.config);
 
       setRules(rulesRes.data?.rules || rulesRes.data?.results || []);
       const prodList = prodsRes.data?.products || prodsRes.data?.results || (Array.isArray(prodsRes.data) ? prodsRes.data : []);
@@ -476,6 +505,18 @@ export default function MoqDelivery() {
         >
           <Sliders className="h-4 w-4" />
           <span>Policy & Tariff Simulator</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('urgent')}
+          className={`pb-3 px-3 transition-colors flex items-center space-x-1.5 border-b-2 ${
+            activeTab === 'urgent'
+              ? 'border-sky-600 text-sky-600 font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          <Truck className="h-4 w-4" />
+          <span>Urgent Delivery Rules</span>
         </button>
       </div>
 
@@ -1026,6 +1067,48 @@ export default function MoqDelivery() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* TAB 5: URGENT DELIVERY RULES */}
+      {activeTab === 'urgent' && (
+        <form onSubmit={handleSaveUrgentConfig} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4 max-w-2xl text-xs">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">Urgent Delivery Pricing (Customer GPS Reference)</h2>
+            <p className="text-slate-500 mt-0.5">Distance is calculated from the customer&apos;s registered delivery GPS to the order delivery coordinates.</p>
+          </div>
+          {urgentMsg && (
+            <div className="rounded-lg bg-sky-50 border border-sky-200 p-3 text-sky-800 font-semibold">{urgentMsg}</div>
+          )}
+          <label className="flex items-center space-x-2 font-semibold text-slate-700">
+            <input type="checkbox" checked={Boolean(urgentCfg.is_enabled)} onChange={(e) => setUrgentCfg({ ...urgentCfg, is_enabled: e.target.checked })} />
+            <span>Enable Urgent Delivery for Customer Orders</span>
+          </label>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block font-semibold text-slate-700">Base Urgent Fee (₹)</label>
+              <input type="number" step="0.01" required value={urgentCfg.base_charge} onChange={(e) => setUrgentCfg({ ...urgentCfg, base_charge: e.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2" />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700">Per-km Charge (₹/km)</label>
+              <input type="number" step="0.01" required value={urgentCfg.per_km_charge} onChange={(e) => setUrgentCfg({ ...urgentCfg, per_km_charge: e.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2" />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700">Minimum Fee (₹)</label>
+              <input type="number" step="0.01" required value={urgentCfg.min_charge} onChange={(e) => setUrgentCfg({ ...urgentCfg, min_charge: e.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2" />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700">Maximum Cap (₹)</label>
+              <input type="number" step="0.01" required value={urgentCfg.max_charge} onChange={(e) => setUrgentCfg({ ...urgentCfg, max_charge: e.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2" />
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700">Max Urgent Radius (km)</label>
+              <input type="number" step="0.1" required value={urgentCfg.max_urgent_radius_km} onChange={(e) => setUrgentCfg({ ...urgentCfg, max_urgent_radius_km: e.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2" />
+            </div>
+          </div>
+          <button type="submit" disabled={savingUrgent} className="rounded-xl bg-sky-600 px-5 py-2.5 font-semibold text-white hover:bg-sky-500 disabled:opacity-50">
+            {savingUrgent ? 'Saving...' : 'Save Urgent Delivery Rules'}
+          </button>
+        </form>
       )}
 
       {/* CREATE / EDIT MOQ RULE MODAL */}

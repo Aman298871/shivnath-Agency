@@ -21,6 +21,7 @@ from rest_framework_simplejwt.views import (
     TokenRefreshView,
 )
 from accounts.views import LoginView
+from accounts.app_link_views import assetlinks_json_view, official_app_redirect_view
 
 
 from django.http import JsonResponse
@@ -77,6 +78,11 @@ urlpatterns = [
     path('', root_health_view, name='root_health'),
     path('api/health/', root_health_view, name='api_health'),
     path('api/system/db-status/', root_health_view, name='api_db_status'),
+
+    # Official App Links & QR Redirect
+    path('.well-known/assetlinks.json', assetlinks_json_view, name='android_assetlinks'),
+    path('app', official_app_redirect_view, name='official_app_redirect'),
+    path('app/', official_app_redirect_view, name='official_app_redirect_slash'),
 
     # Public Legal & Google Play Compliance Pages
     path('privacy-policy/', privacy_policy_html_view, name='privacy_policy_html'),

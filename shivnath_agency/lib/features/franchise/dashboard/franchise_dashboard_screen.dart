@@ -113,7 +113,10 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
     _isCheckingLiveAlerts = true;
     try {
       final res = await _orderRepository.getOrders();
-      if (!mounted || _isLoggingOut || !SessionService.isSessionActive(sessionEpoch)) return;
+      if (!mounted ||
+          _isLoggingOut ||
+          !SessionService.isSessionActive(sessionEpoch))
+        return;
 
       if (res['success'] == true && res['data'] is Map) {
         final rawOrders = res['data']['orders'];
@@ -124,33 +127,60 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
 
           for (final item in rawOrders) {
             if (item is Map) {
-              final mapped = _orderRepository.mapOrder(Map<String, dynamic>.from(item));
+              final mapped = _orderRepository.mapOrder(
+                Map<String, dynamic>.from(item),
+              );
               final rawDbId = item['id'] is int
                   ? item['id'] as int
                   : (int.tryParse(item['id']?.toString() ?? '') ??
                         (mapped['id'] is int ? mapped['id'] as int : null));
               final rawId = mapped['orderId']?.toString();
               final fallbackId = rawDbId != null ? 'ORD-${1000 + rawDbId}' : '';
-              final orderCode = (rawId != null && rawId.isNotEmpty) ? rawId : fallbackId;
-              final rawStatus = item['status']?.toString() ?? mapped['status']?.toString() ?? '';
+              final orderCode = (rawId != null && rawId.isNotEmpty)
+                  ? rawId
+                  : fallbackId;
+              final rawStatus =
+                  item['status']?.toString() ??
+                  mapped['status']?.toString() ??
+                  '';
               final canonical = _orderRepository.canonicalStatus(rawStatus);
 
               final orderData = {
                 'db_id': rawDbId,
                 'id': orderCode,
-                'customer_name': item['created_by_name']?.toString() ?? mapped['customer_name']?.toString() ?? 'Customer',
-                'customer_phone': item['customer_phone']?.toString() ?? mapped['customer_phone']?.toString() ?? '',
-                'delivery_address': item['delivery_address']?.toString() ?? mapped['delivery_address']?.toString() ?? '',
-                'city': item['city']?.toString() ?? mapped['city']?.toString() ?? '',
+                'customer_name':
+                    item['created_by_name']?.toString() ??
+                    mapped['customer_name']?.toString() ??
+                    'Customer',
+                'customer_phone':
+                    item['customer_phone']?.toString() ??
+                    mapped['customer_phone']?.toString() ??
+                    '',
+                'delivery_address':
+                    item['delivery_address']?.toString() ??
+                    mapped['delivery_address']?.toString() ??
+                    '',
+                'city':
+                    item['city']?.toString() ??
+                    mapped['city']?.toString() ??
+                    '',
                 'amount': mapped['amount'] ?? item['total_amount'] ?? 0,
                 'status': _orderRepository.getStatusLabel(canonical),
                 'raw_status': canonical,
-                'created_at': mapped['date']?.toString() ?? item['created_at']?.toString() ?? '',
+                'created_at':
+                    mapped['date']?.toString() ??
+                    item['created_at']?.toString() ??
+                    '',
                 'product': mapped['franchise']?.toString() ?? 'Packaged Water',
                 'raw': item,
               };
 
-              if (['plant_approval', 'order_placement', 'preparing', 'invoice_generated'].contains(canonical)) {
+              if ([
+                'plant_approval',
+                'order_placement',
+                'preparing',
+                'invoice_generated',
+              ].contains(canonical)) {
                 pendingList.add(orderData);
               }
 
@@ -172,16 +202,27 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
 
           if (_lastSeenOrderId == 0) {
             _lastSeenOrderId = maxOrderId;
-          } else if (maxOrderId > _lastSeenOrderId && newestOrder != null && !_dismissedOrderIds.contains(maxOrderId)) {
+          } else if (maxOrderId > _lastSeenOrderId &&
+              newestOrder != null &&
+              !_dismissedOrderIds.contains(maxOrderId)) {
             _lastSeenOrderId = maxOrderId;
-            if (mounted && !_isLoggingOut && SessionService.isSessionActive(sessionEpoch)) {
-              final orderCode = newestOrder['id']?.toString() ?? 'ORD-$maxOrderId';
-              final custName = newestOrder['customer_name']?.toString() ?? 'Customer';
-              final summary = newestOrder['product']?.toString() ?? 'Packaged Water';
+            if (mounted &&
+                !_isLoggingOut &&
+                SessionService.isSessionActive(sessionEpoch)) {
+              final orderCode =
+                  newestOrder['id']?.toString() ?? 'ORD-$maxOrderId';
+              final custName =
+                  newestOrder['customer_name']?.toString() ?? 'Customer';
+              final summary =
+                  newestOrder['product']?.toString() ?? 'Packaged Water';
               final amt = '₹${newestOrder['amount'] ?? 0}';
               final dateStr = newestOrder['created_at']?.toString() ?? '';
-              final address = newestOrder['delivery_address']?.toString() ?? newestOrder['city']?.toString() ?? '';
-              final orderStatus = newestOrder['status']?.toString() ?? 'Pending';
+              final address =
+                  newestOrder['delivery_address']?.toString() ??
+                  newestOrder['city']?.toString() ??
+                  '';
+              final orderStatus =
+                  newestOrder['status']?.toString() ?? 'Pending';
 
               _showLiveOrderAlertDialog(
                 type: 'Assigned Customer Order',
@@ -199,7 +240,11 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
                     MaterialPageRoute(
                       builder: (_) => OrderDetailScreen(
                         orderId: orderCode,
-                        initialOrder: newestOrder?['raw'] is Map ? Map<String, dynamic>.from(newestOrder!['raw'] as Map) : newestOrder,
+                        initialOrder: newestOrder?['raw'] is Map
+                            ? Map<String, dynamic>.from(
+                                newestOrder!['raw'] as Map,
+                              )
+                            : newestOrder,
                         dbId: maxOrderId,
                       ),
                     ),
@@ -346,89 +391,38 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
                 borderRadius: BorderRadius.circular(20),
                 color: Colors.white,
               ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Header
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [Color(0xFF0284C7), Color(0xFF0369A1)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.only(
-                    topLeft: Radius.circular(20),
-                    topRight: Radius.circular(20),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.2),
-                        shape: BoxShape.circle,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Header
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 16,
+                    ),
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [Color(0xFF0284C7), Color(0xFF0369A1)],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
                       ),
-                      child: const Icon(
-                        Icons.shopping_bag_rounded,
-                        color: Colors.white,
-                        size: 22,
+                      borderRadius: BorderRadius.only(
+                        topLeft: Radius.circular(20),
+                        topRight: Radius.circular(20),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'NEW ${type.toUpperCase()}',
-                            style: const TextStyle(
-                              color: Colors.amberAccent,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                          Text(
-                            code,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 20),
-                      onPressed: onDismiss,
-                    ),
-                  ],
-                ),
-              ),
-
-              // Body Details
-              Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    child: Row(
                       children: [
                         Container(
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF1F5F9),
-                            borderRadius: BorderRadius.circular(10),
+                            color: Colors.white.withValues(alpha: 0.2),
+                            shape: BoxShape.circle,
                           ),
                           child: const Icon(
-                            Icons.person_rounded,
-                            size: 20,
-                            color: Color(0xFF475569),
+                            Icons.shopping_bag_rounded,
+                            color: Colors.white,
+                            size: 22,
                           ),
                         ),
                         const SizedBox(width: 12),
@@ -436,120 +430,231 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text(
-                                'Customer Name',
-                                style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                              Text(
+                                'NEW ${type.toUpperCase()}',
+                                style: const TextStyle(
+                                  color: Colors.amberAccent,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 0.5,
+                                ),
                               ),
                               Text(
-                                partyName,
+                                code,
                                 style: const TextStyle(
-                                  fontSize: 15,
+                                  color: Colors.white,
+                                  fontSize: 16,
                                   fontWeight: FontWeight.w800,
-                                  color: Color(0xFF0F172A),
                                 ),
                               ),
                             ],
                           ),
                         ),
-                        if (orderStatus != null && orderStatus.isNotEmpty)
-                          AppStatusBadge.order(orderStatus, fontSize: 10),
+                        IconButton(
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            color: Colors.white70,
+                            size: 20,
+                          ),
+                          onPressed: onDismiss,
+                        ),
                       ],
                     ),
-                    const Divider(height: 20),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  ),
+
+                  // Body Details
+                  Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: Column(
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(
+                                Icons.person_rounded,
+                                size: 20,
+                                color: Color(0xFF475569),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Customer Name',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: Color(0xFF64748B),
+                                    ),
+                                  ),
+                                  Text(
+                                    partyName,
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (orderStatus != null && orderStatus.isNotEmpty)
+                              AppStatusBadge.order(orderStatus, fontSize: 10),
+                          ],
+                        ),
+                        const Divider(height: 20),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Item Details',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: Color(0xFF64748B),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    details,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF1E293B),
+                                    ),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                const Text(
+                                  'Total Amount',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Color(0xFF64748B),
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  amountOrQty,
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w900,
+                                    color: Color(0xFF10B981),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        if (deliveryAddress != null &&
+                            deliveryAddress.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text('Item Details', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                              const SizedBox(height: 2),
-                              Text(
-                                details,
-                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF1E293B)),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
+                              const Icon(
+                                Icons.location_on_outlined,
+                                size: 14,
+                                color: Color(0xFF64748B),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  deliveryAddress,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Color(0xFF475569),
+                                  ),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
                             ],
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
+                        ],
+                        const SizedBox(height: 20),
+                        Row(
                           children: [
-                            const Text('Total Amount', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                            const SizedBox(height: 2),
-                            Text(
-                              amountOrQty,
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w900,
-                                color: Color(0xFF10B981),
+                            Expanded(
+                              child: OutlinedButton(
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 12,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  side: const BorderSide(
+                                    color: Color(0xFFCBD5E1),
+                                  ),
+                                ),
+                                onPressed: onDismiss,
+                                child: const Text(
+                                  'DISMISS',
+                                  style: TextStyle(
+                                    color: Color(0xFF64748B),
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF0284C7),
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 12,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.receipt_long_rounded,
+                                  size: 16,
+                                ),
+                                label: const Text(
+                                  'VIEW ORDER',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                                onPressed: onView,
                               ),
                             ),
                           ],
                         ),
                       ],
                     ),
-                    if (deliveryAddress != null && deliveryAddress.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(Icons.location_on_outlined, size: 14, color: Color(0xFF64748B)),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              deliveryAddress,
-                              style: const TextStyle(fontSize: 11, color: Color(0xFF475569)),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                    const SizedBox(height: 20),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton(
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                              side: const BorderSide(color: Color(0xFFCBD5E1)),
-                            ),
-                            onPressed: onDismiss,
-                            child: const Text('DISMISS', style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.w700, fontSize: 12)),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF0284C7),
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                            ),
-                            icon: const Icon(Icons.receipt_long_rounded, size: 16),
-                            label: const Text('VIEW ORDER', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
-                            onPressed: onView,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
-    ),
-  ),
-);
+    );
   }
 
   Widget _buildActionablePendingOrdersSection() {
@@ -572,7 +677,11 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.notifications_active_rounded, color: Color(0xFFD97706), size: 20),
+                  const Icon(
+                    Icons.notifications_active_rounded,
+                    color: Color(0xFFD97706),
+                    size: 20,
+                  ),
                   const SizedBox(width: 8),
                   Text(
                     'Actionable Pending Orders (${_pendingOrders.length})',
@@ -587,7 +696,14 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
               if (widget.onOpenOrders != null)
                 TextButton(
                   onPressed: widget.onOpenOrders,
-                  child: const Text('View All', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: Color(0xFFB45309))),
+                  child: const Text(
+                    'View All',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12,
+                      color: Color(0xFFB45309),
+                    ),
+                  ),
                 ),
             ],
           ),
@@ -600,7 +716,9 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
               separatorBuilder: (_, index) => const SizedBox(width: 12),
               itemBuilder: (ctx, idx) {
                 final ord = _pendingOrders[idx];
-                final dbId = ord['db_id'] is int ? ord['db_id'] as int : int.tryParse('${ord['db_id']}');
+                final dbId = ord['db_id'] is int
+                    ? ord['db_id'] as int
+                    : int.tryParse('${ord['db_id']}');
                 final code = ord['id']?.toString() ?? 'ORD';
 
                 return InkWell(
@@ -610,7 +728,9 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
                       MaterialPageRoute(
                         builder: (_) => OrderDetailScreen(
                           orderId: code,
-                          initialOrder: ord['raw'] is Map ? Map<String, dynamic>.from(ord['raw'] as Map) : ord,
+                          initialOrder: ord['raw'] is Map
+                              ? Map<String, dynamic>.from(ord['raw'] as Map)
+                              : ord,
                           dbId: dbId,
                         ),
                       ),
@@ -650,7 +770,10 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
                                 color: Color(0xFF0284C7),
                               ),
                             ),
-                            AppStatusBadge.order(ord['raw_status'] ?? ord['status'], fontSize: 9),
+                            AppStatusBadge.order(
+                              ord['raw_status'] ?? ord['status'],
+                              fontSize: 9,
+                            ),
                           ],
                         ),
                         const SizedBox(height: 5),
@@ -658,7 +781,10 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
                           ord['customer_name']?.toString() ?? 'Customer',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                         const SizedBox(height: 3),
                         Row(
@@ -669,7 +795,10 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
                                 ord['product']?.toString() ?? 'Packaged Water',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  color: Color(0xFF64748B),
+                                ),
                               ),
                             ),
                             Text(
@@ -739,20 +868,12 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
         'action': widget.onOpenStock ?? widget.onOpenInventory,
       },
       {
-        'title': 'Territory',
-        'icon': Icons.location_on_outlined,
-        'color': const Color(0xFF14B8A6),
-        'action': widget.onOpenTerritory,
-      },
-      {
         'title': 'Quotations',
         'icon': Icons.request_quote_outlined,
         'color': const Color(0xFFE11D48),
         'action': () => Navigator.push(
           context,
-          MaterialPageRoute(
-            builder: (_) => const FranchiseQuotationsScreen(),
-          ),
+          MaterialPageRoute(builder: (_) => const FranchiseQuotationsScreen()),
         ),
       },
       {
@@ -823,12 +944,14 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
             builder: (context, constraints) {
               final isVerySmall = constraints.maxWidth < 340;
               final isNarrow = constraints.maxWidth < 600;
-              final crossAxisCount = isVerySmall ? 1 : (isNarrow ? 2 : (desktop ? 4 : 3));
+              final crossAxisCount = isVerySmall
+                  ? 1
+                  : (isNarrow ? 2 : (desktop ? 4 : 3));
               final childAspectRatio = isVerySmall
                   ? 3.8
                   : (isNarrow
-                      ? (constraints.maxWidth < 380 ? 2.1 : 2.4)
-                      : (desktop && constraints.maxWidth < 900 ? 2.1 : 2.7));
+                        ? (constraints.maxWidth < 380 ? 2.1 : 2.4)
+                        : (desktop && constraints.maxWidth < 900 ? 2.1 : 2.7));
 
               return GridView.builder(
                 shrinkWrap: true,
@@ -968,47 +1091,46 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
               physics: const AlwaysScrollableScrollPhysics(),
               padding: EdgeInsets.all(desktop ? 28 : 16),
               child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1250),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (desktop) ...[
-                      const Text(
-                        'Dashboard',
-                        style: TextStyle(
-                          fontSize: 28,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Welcome back, $_displayName. Here is your wholesale dealership overview.',
-                        style: const TextStyle(color: Color(0xFF64748B)),
-                      ),
-                      const SizedBox(height: 24),
-                    ],
-
-                    if (_loadingStats)
-                      const Padding(
-                        padding: EdgeInsets.only(bottom: 16),
-                        child: LinearProgressIndicator(
-                          backgroundColor: Color(0xFFE2E8F0),
-                          valueColor: AlwaysStoppedAnimation<Color>(
-                            Color(0xFF059669),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1250),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (desktop) ...[
+                        const Text(
+                          'Dashboard',
+                          style: TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
-                      ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Welcome back, $_displayName. Here is your wholesale dealership overview.',
+                          style: const TextStyle(color: Color(0xFF64748B)),
+                        ),
+                        const SizedBox(height: 24),
+                      ],
 
-                    _AuthoritativeTerritoryCard(
-                      territoryInfo: _stats['territory_info'] is Map
-                          ? Map<String, dynamic>.from(_stats['territory_info'])
-                          : null,
-                      user: _currentUser,
-                      onSetupTerritory: () async {
-                        if (widget.onOpenTerritory != null) {
-                          widget.onOpenTerritory!();
-                        } else {
+                      if (_loadingStats)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 16),
+                          child: LinearProgressIndicator(
+                            backgroundColor: Color(0xFFE2E8F0),
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              Color(0xFF059669),
+                            ),
+                          ),
+                        ),
+
+                      _AuthoritativeTerritoryCard(
+                        territoryInfo: _stats['territory_info'] is Map
+                            ? Map<String, dynamic>.from(
+                                _stats['territory_info'],
+                              )
+                            : null,
+                        user: _currentUser,
+                        onSetupTerritory: () async {
                           await Navigator.push(
                             context,
                             MaterialPageRoute(
@@ -1016,125 +1138,128 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
                             ),
                           );
                           _loadSession();
-                        }
-                      },
-                    ),
+                        },
+                      ),
 
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final isVerySmall = constraints.maxWidth < 340;
-                        final crossAxisCount = isVerySmall ? 1 : (constraints.maxWidth >= 900 ? 4 : 2);
-                        final childAspectRatio = isVerySmall
-                            ? 3.2
-                            : (constraints.maxWidth >= 900
-                                ? 2.1
-                                : (constraints.maxWidth < 380 ? 1.4 : 1.7));
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final isVerySmall = constraints.maxWidth < 340;
+                          final crossAxisCount = isVerySmall
+                              ? 1
+                              : (constraints.maxWidth >= 900 ? 4 : 2);
+                          final childAspectRatio = isVerySmall
+                              ? 3.2
+                              : (constraints.maxWidth >= 900
+                                    ? 2.1
+                                    : (constraints.maxWidth < 380 ? 1.4 : 1.7));
 
-                        return GridView.count(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          crossAxisCount: crossAxisCount,
-                          crossAxisSpacing: 14,
-                          mainAxisSpacing: 14,
-                          childAspectRatio: childAspectRatio,
-                      children: [
-                        _StatCard(
-                          title: 'Customers Served',
-                          value: '${_stats['customers_served'] ?? 0}',
-                          icon: Icons.people_outline_rounded,
-                          onTap: widget.onOpenCustomers,
-                        ),
-                        _StatCard(
-                          title: 'Registered Cust.',
-                          value: '${_stats['registered_customers'] ?? 0}',
-                          icon: Icons.app_registration_rounded,
-                          onTap: widget.onOpenCustomers,
-                        ),
-                        _StatCard(
-                          title: 'Active Stock',
-                          value: '${_stats['active_stock'] ?? 0}',
-                          icon: Icons.water_drop_outlined,
-                          onTap: widget.onOpenInventory,
-                        ),
-                        _StatCard(
-                          title: 'Low Stock Alerts',
-                          value: '${_stats['low_stock'] ?? 0}',
-                          icon: Icons.warning_amber_rounded,
-                          onTap:
-                              widget.onOpenRawMaterials ??
-                              widget.onOpenInventory,
-                        ),
-                        _StatCard(
-                          title: 'Stock On Hold',
-                          value: '${_stats['on_hold'] ?? 0}',
-                          icon: Icons.pause_circle_outline_rounded,
-                          onTap:
-                              widget.onOpenFinishedProducts ??
-                              widget.onOpenInventory,
-                        ),
-                        _StatCard(
-                          title: 'Expired Stock',
-                          value: '${_stats['expired_stock'] ?? 0}',
-                          icon: Icons.history_toggle_off_rounded,
-                          onTap: widget.onOpenStock ?? widget.onOpenInventory,
-                        ),
-                        _StatCard(
-                          title: 'Pending Orders',
-                          value: '${_stats['pending_orders'] ?? 0}',
-                          icon: Icons.schedule_rounded,
-                          onTap: widget.onOpenOrders,
-                        ),
-                        _StatCard(
-                          title: 'Total Orders',
-                          value: '${_stats['total_orders'] ?? 0}',
-                          icon: Icons.shopping_bag_outlined,
-                          onTap: widget.onOpenOrders,
+                          return GridView.count(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            crossAxisCount: crossAxisCount,
+                            crossAxisSpacing: 14,
+                            mainAxisSpacing: 14,
+                            childAspectRatio: childAspectRatio,
+                            children: [
+                              _StatCard(
+                                title: 'Customers Served',
+                                value: '${_stats['customers_served'] ?? 0}',
+                                icon: Icons.people_outline_rounded,
+                                onTap: widget.onOpenCustomers,
+                              ),
+                              _StatCard(
+                                title: 'Registered Cust.',
+                                value: '${_stats['registered_customers'] ?? 0}',
+                                icon: Icons.app_registration_rounded,
+                                onTap: widget.onOpenCustomers,
+                              ),
+                              _StatCard(
+                                title: 'Active Stock',
+                                value: '${_stats['active_stock'] ?? 0}',
+                                icon: Icons.water_drop_outlined,
+                                onTap: widget.onOpenInventory,
+                              ),
+                              _StatCard(
+                                title: 'Low Stock Alerts',
+                                value: '${_stats['low_stock'] ?? 0}',
+                                icon: Icons.warning_amber_rounded,
+                                onTap:
+                                    widget.onOpenRawMaterials ??
+                                    widget.onOpenInventory,
+                              ),
+                              _StatCard(
+                                title: 'Stock On Hold',
+                                value: '${_stats['on_hold'] ?? 0}',
+                                icon: Icons.pause_circle_outline_rounded,
+                                onTap:
+                                    widget.onOpenFinishedProducts ??
+                                    widget.onOpenInventory,
+                              ),
+                              _StatCard(
+                                title: 'Expired Stock',
+                                value: '${_stats['expired_stock'] ?? 0}',
+                                icon: Icons.history_toggle_off_rounded,
+                                onTap:
+                                    widget.onOpenStock ??
+                                    widget.onOpenInventory,
+                              ),
+                              _StatCard(
+                                title: 'Pending Orders',
+                                value: '${_stats['pending_orders'] ?? 0}',
+                                icon: Icons.schedule_rounded,
+                                onTap: widget.onOpenOrders,
+                              ),
+                              _StatCard(
+                                title: 'Total Orders',
+                                value: '${_stats['total_orders'] ?? 0}',
+                                icon: Icons.shopping_bag_outlined,
+                                onTap: widget.onOpenOrders,
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+
+                      const SizedBox(height: 22),
+
+                      _buildActionablePendingOrdersSection(),
+
+                      _quickOperationsGrid(desktop),
+
+                      const SizedBox(height: 22),
+
+                      if (desktop)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              flex: 2,
+                              child: _RecentOrders(onTap: widget.onOpenOrders),
+                            ),
+                            const SizedBox(width: 18),
+                            Expanded(
+                              child: _AccountSummary(
+                                user: _currentUser,
+                                onTap: widget.onOpenProfile,
+                              ),
+                            ),
+                          ],
+                        )
+                      else ...[
+                        _RecentOrders(onTap: widget.onOpenOrders),
+                        const SizedBox(height: 16),
+                        _AccountSummary(
+                          user: _currentUser,
+                          onTap: widget.onOpenProfile,
                         ),
                       ],
-                    );
-                      },
-                    ),
-
-                    const SizedBox(height: 22),
-
-                    _buildActionablePendingOrdersSection(),
-
-                    _quickOperationsGrid(desktop),
-
-                    const SizedBox(height: 22),
-
-                    if (desktop)
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            flex: 2,
-                            child: _RecentOrders(onTap: widget.onOpenOrders),
-                          ),
-                          const SizedBox(width: 18),
-                          Expanded(
-                            child: _AccountSummary(
-                              user: _currentUser,
-                              onTap: widget.onOpenProfile,
-                            ),
-                          ),
-                        ],
-                      )
-                    else ...[
-                      _RecentOrders(onTap: widget.onOpenOrders),
-                      const SizedBox(height: 16),
-                      _AccountSummary(
-                        user: _currentUser,
-                        onTap: widget.onOpenProfile,
-                      ),
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      );
+        );
       },
     );
   }
@@ -1429,10 +1554,7 @@ class _Card extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (act != null) ...[
-                const SizedBox(width: 8),
-                act,
-              ],
+              if (act != null) ...[const SizedBox(width: 8), act],
             ],
           ),
           const SizedBox(height: 14),
@@ -1490,7 +1612,9 @@ class _AuthoritativeTerritoryCard extends StatelessWidget {
           color: Colors.white,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: isAssigned ? const Color(0xFFBAE6FD) : const Color(0xFFFDE68A),
+            color: isAssigned
+                ? const Color(0xFFBAE6FD)
+                : const Color(0xFFFDE68A),
             width: 1.5,
           ),
           boxShadow: [
@@ -1502,144 +1626,144 @@ class _AuthoritativeTerritoryCard extends StatelessWidget {
           ],
         ),
         child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: isAssigned
-                      ? const Color(0xFFE0F2FE)
-                      : const Color(0xFFFEF3C7),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(
-                  Icons.verified_user_rounded,
-                  color: isAssigned
-                      ? const Color(0xFF0284C7)
-                      : const Color(0xFFD97706),
-                  size: 20,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Authoritative Assigned Territory',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 15,
-                        color: Color(0xFF0F172A),
-                      ),
-                    ),
-                    Text(
-                      isAssigned
-                          ? 'Authoritative assignment managed by Admin'
-                          : 'Action Required: Initial territory unassigned',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: isAssigned
-                            ? const Color(0xFF64748B)
-                            : const Color(0xFFB45309),
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: isAssigned
-                      ? const Color(0xFFDCFCE7)
-                      : const Color(0xFFFEF3C7),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  isAssigned ? 'ASSIGNED' : 'UNASSIGNED',
-                  style: TextStyle(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
                     color: isAssigned
-                        ? const Color(0xFF15803D)
-                        : const Color(0xFFB45309),
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
+                        ? const Color(0xFFE0F2FE)
+                        : const Color(0xFFFEF3C7),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    Icons.verified_user_rounded,
+                    color: isAssigned
+                        ? const Color(0xFF0284C7)
+                        : const Color(0xFFD97706),
+                    size: 20,
                   ),
                 ),
-              ),
-            ],
-          ),
-          const Divider(height: 24, color: Color(0xFFF1F5F9)),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: _TerritoryField(
-                  label: 'District',
-                  value: district,
-                  icon: Icons.map_outlined,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _TerritoryField(
-                  label: 'Territory / Zone',
-                  value: territory,
-                  icon: Icons.location_city_outlined,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: _TerritoryField(
-                  label: 'Service Area / Locality',
-                  value: serviceArea,
-                  icon: Icons.near_me_outlined,
-                ),
-              ),
-              if (address.isNotEmpty) ...[
                 const SizedBox(width: 12),
                 Expanded(
-                  child: _TerritoryField(
-                    label: 'Registered Address',
-                    value: address,
-                    icon: Icons.home_work_outlined,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Authoritative Assigned Territory',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                      Text(
+                        isAssigned
+                            ? 'Authoritative assignment managed by Admin'
+                            : 'Action Required: Initial territory unassigned',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: isAssigned
+                              ? const Color(0xFF64748B)
+                              : const Color(0xFFB45309),
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isAssigned
+                        ? const Color(0xFFDCFCE7)
+                        : const Color(0xFFFEF3C7),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    isAssigned ? 'ASSIGNED' : 'UNASSIGNED',
+                    style: TextStyle(
+                      color: isAssigned
+                          ? const Color(0xFF15803D)
+                          : const Color(0xFFB45309),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 ),
               ],
-            ],
-          ),
-          if (!isAssigned) ...[
-            const SizedBox(height: 14),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0284C7),
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
+            ),
+            const Divider(height: 24, color: Color(0xFFF1F5F9)),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: _TerritoryField(
+                    label: 'District',
+                    value: district,
+                    icon: Icons.map_outlined,
                   ),
                 ),
-                icon: const Icon(Icons.add_location_alt_outlined, size: 18),
-                label: const Text('Complete Initial Territory Assignment'),
-                onPressed: onSetupTerritory,
-              ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _TerritoryField(
+                    label: 'Territory / Zone',
+                    value: territory,
+                    icon: Icons.location_city_outlined,
+                  ),
+                ),
+              ],
             ),
+            const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: _TerritoryField(
+                    label: 'Service Area / Locality',
+                    value: serviceArea,
+                    icon: Icons.near_me_outlined,
+                  ),
+                ),
+                if (address.isNotEmpty) ...[
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _TerritoryField(
+                      label: 'Registered Address',
+                      value: address,
+                      icon: Icons.home_work_outlined,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            if (!isAssigned) ...[
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0284C7),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  icon: const Icon(Icons.add_location_alt_outlined, size: 18),
+                  label: const Text('Complete Initial Territory Assignment'),
+                  onPressed: onSetupTerritory,
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
-    ),
-  );
+    );
   }
 }
 

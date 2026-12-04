@@ -41,7 +41,9 @@ class CustomerRegisterSerializer(serializers.Serializer):
 
     district = serializers.CharField(
         max_length=100,
-        required=True
+        required=False,
+        allow_blank=True,
+        default=''
     )
 
     pincode = serializers.CharField(
@@ -65,7 +67,16 @@ class CustomerRegisterSerializer(serializers.Serializer):
     )
 
     zone_id = serializers.IntegerField(
-        required=True
+        required=False,
+        allow_null=True,
+        default=None
+    )
+
+    latitude = serializers.DecimalField(
+        max_digits=9, decimal_places=6, required=False, allow_null=True
+    )
+    longitude = serializers.DecimalField(
+        max_digits=9, decimal_places=6, required=False, allow_null=True
     )
 
     franchise_id = serializers.IntegerField(
@@ -104,24 +115,26 @@ class CustomerRegisterSerializer(serializers.Serializer):
                 'confirm_password': 'Passwords do not match.'
             })
 
-        district_str = attrs.get('district', '').strip()
-        if not district_str:
-            raise serializers.ValidationError({'district': 'District is required.'})
-
-        submitted_zone_id = attrs.get('zone_id')
-        from .models import ServiceDistrict, ServiceZone, FranchiseProfile, FranchiseTerritoryAssignment
-
-        # Validate zone_id against master territories for the district
-        try:
-            resolved_zone = ServiceZone.objects.select_related('district').get(
-                id=submitted_zone_id,
-                district__name__iexact=district_str,
-                is_active=True
-            )
-        except ServiceZone.DoesNotExist:
+        from .models import ServiceZone, FranchiseProfile, FranchiseTerritoryAssignment, UserProfile
+        if UserProfile.objects.filter(phone=attrs.get('phone')).exists():
             raise serializers.ValidationError({
-                'zone_id': f'Invalid territory selected for district "{district_str}". Please select an active territory from the list.'
+                'phone': 'An account with this mobile number already exists.'
             })
+
+        district_str = (attrs.get('district') or '').strip()
+        submitted_zone_id = attrs.get('zone_id')
+        resolved_zone = None
+
+        if submitted_zone_id:
+            try:
+                qs = ServiceZone.objects.select_related('district').filter(id=submitted_zone_id, is_active=True)
+                if district_str:
+                    qs = qs.filter(district__name__iexact=district_str)
+                resolved_zone = qs.get()
+            except ServiceZone.DoesNotExist:
+                raise serializers.ValidationError({
+                    'zone_id': f'Invalid territory selected for district "{district_str}". Please select an active territory from the list.'
+                })
 
         # Validate franchise_id if customer selected one
         franchise_id = attrs.get('franchise_id')
@@ -141,7 +154,7 @@ class CustomerRegisterSerializer(serializers.Serializer):
                 raise serializers.ValidationError({'franchise_id': 'Selected franchise does not exist or is not active.'})
 
         attrs['_resolved_zone'] = resolved_zone
-        attrs['_matched_district'] = resolved_zone.district
+        attrs['_matched_district'] = resolved_zone.district if resolved_zone else None
         attrs['_chosen_franchise'] = chosen_franchise
         attrs['_is_fallback_franchise'] = is_fallback_franchise
         return attrs
@@ -194,7 +207,7 @@ class CustomerRegisterSerializer(serializers.Serializer):
                 status='approved'
             ).first()
 
-        if not assigned_franchise:
+        if not assigned_franchise and resolved_zone is not None:
             primary_assignment = FranchiseTerritoryAssignment.objects.filter(
                 zone=resolved_zone,
                 is_primary=True,
@@ -204,7 +217,7 @@ class CustomerRegisterSerializer(serializers.Serializer):
             if primary_assignment:
                 assigned_franchise = primary_assignment.franchise
 
-        if not assigned_franchise:
+        if not assigned_franchise and resolved_zone is not None:
             zone_assignment = FranchiseTerritoryAssignment.objects.filter(
                 zone=resolved_zone,
                 is_active=True,
@@ -242,15 +255,11 @@ class CustomerRegisterSerializer(serializers.Serializer):
                 user=hq_user,
                 defaults={
                     'business_name': 'Shivnath Headquarters Central Plant',
-                    'owner_name': 'Central Operations',
-                    'phone': '9876543210',
                     'city': 'Raipur',
                     'address': 'Industrial Area, Phase 2, Raipur',
                     'territory': 'Raipur Central',
                     'status': 'approved',
                     'is_headquarters': True,
-                    'can_manufacture': True,
-                    'is_active': True,
                 }
             )
             if assigned_franchise.status != 'approved':
@@ -265,6 +274,10 @@ class CustomerRegisterSerializer(serializers.Serializer):
             is_active=True,
         )
 
+        import secrets
+        reg_lat = validated_data.pop('latitude', None)
+        reg_lng = validated_data.pop('longitude', None)
+
         profile, _ = UserProfile.objects.get_or_create(user=user)
         profile.name = name
         profile.phone = phone
@@ -274,8 +287,13 @@ class CustomerRegisterSerializer(serializers.Serializer):
         profile.locality = locality
         profile.zone = resolved_zone
         profile.address = address
+        profile.registered_latitude = reg_lat
+        profile.registered_longitude = reg_lng
+        if not profile.qr_token:
+            profile.qr_token = f"WW-CUST-{secrets.token_hex(8).upper()}"
         profile.role = 'customer'
         profile.status = 'active'
+        profile.auth_provider = 'password'
         profile.save()
 
         matched_district = resolved_zone.district if resolved_zone else None

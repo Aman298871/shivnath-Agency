@@ -1754,6 +1754,17 @@ class CurrentUserView(APIView):
             if 'gst_pincode' in data:
                 prof.gst_pincode = str(data.get('gst_pincode', '')).strip()
 
+            lat_in = data.get('registered_latitude') if 'registered_latitude' in data else data.get('latitude')
+            lng_in = data.get('registered_longitude') if 'registered_longitude' in data else data.get('longitude')
+            if lat_in is not None and lng_in is not None and str(lat_in).strip() != '' and str(lng_in).strip() != '':
+                from billing.urgent_delivery_services import validate_gps_coords
+                try:
+                    lat_d, lng_d = validate_gps_coords(lat_in, lng_in, "registered GPS location")
+                    prof.registered_latitude = lat_d
+                    prof.registered_longitude = lng_d
+                except ValueError as gps_err:
+                    return Response({'success': False, 'message': str(gps_err)}, status=status.HTTP_400_BAD_REQUEST)
+
             prof.save()
 
             rel, _ = CustomerFranchiseRelationship.objects.get_or_create(

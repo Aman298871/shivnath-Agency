@@ -1,4 +1,3 @@
-
 import 'package:shared_preferences/shared_preferences.dart';
 
 class AppConstants {
@@ -10,6 +9,8 @@ class AppConstants {
   static const String appVersion = '1.0.1+7';
   static const String adminSupportPhone = '+91 89669 25257';
   static const String adminSupportPhoneRaw = '8966925257';
+  static const String googleWebClientId =
+      '877164366331-t8jjtg1rgmvt6a2ojbpv7n86krsk8p7r.apps.googleusercontent.com';
 
   static const String customerRole = 'customer';
   static const String franchiseRole = 'franchise';
@@ -40,8 +41,14 @@ class AppConstants {
   static const String selectedRoleKey = 'selected_role';
   static const String customBaseUrlKey = 'custom_api_base_url';
 
-  static const String _envBaseUrl = String.fromEnvironment('API_BASE_URL', defaultValue: '');
-  static const String _envName = String.fromEnvironment('APP_ENV', defaultValue: '');
+  static const String _envBaseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: '',
+  );
+  static const String _envName = String.fromEnvironment(
+    'APP_ENV',
+    defaultValue: '',
+  );
 
   static String? _customBaseUrl;
 
@@ -54,7 +61,8 @@ class AppConstants {
       final saved = prefs.getString(customBaseUrlKey);
       if (saved != null && saved.trim().isNotEmpty) {
         final clean = saved.trim().replaceAll(RegExp(r'/+$'), '');
-        final isLoopback = clean.contains('127.0.0.1') ||
+        final isLoopback =
+            clean.contains('127.0.0.1') ||
             clean.contains('localhost') ||
             clean.contains('10.0.2.2');
         if (isLoopback) {
@@ -110,12 +118,16 @@ class AppConstants {
   static bool get isTestMode {
     if (_envName.toUpperCase() == 'TEST') return true;
     // Previous check: if (_envBaseUrl.isNotEmpty && !_envBaseUrl.contains('onrender.com')) return true;
-    if (_envBaseUrl.isNotEmpty && !_envBaseUrl.contains('shivnathagencies.com')) return true;
+    if (_envBaseUrl.isNotEmpty && !_envBaseUrl.contains('shivnathagencies.com'))
+      return true;
     return false;
   }
 
   static String get environmentName => isTestMode ? 'TEST' : 'PRODUCTION';
 
   /// Official Razorpay Key ID for payments & checkout (configurable via --dart-define=RAZORPAY_KEY_ID=...)
-  static const String razorpayKeyId = String.fromEnvironment('RAZORPAY_KEY_ID', defaultValue: 'rzp_live_Tnhqo3i0SyYYdf');
-}
+  static const String razorpayKeyId = String.fromEnvironment(
+    'RAZORPAY_KEY_ID',
+    defaultValue: 'rzp_live_Tnhqo3i0SyYYdf',
+  );
+}

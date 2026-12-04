@@ -23,7 +23,6 @@ import 'orders/franchise_orders_screen.dart';
 import 'products/franchise_products_screen.dart';
 import 'profile/franchise_profile_screen.dart';
 import 'reports/franchise_reports_screen.dart';
-import 'territory/franchise_territory_screen.dart';
 import 'widgets/franchise_approval_guard.dart';
 
 class FranchiseMainScreen extends StatefulWidget {
@@ -74,7 +73,9 @@ class _FranchiseMainScreenState extends State<FranchiseMainScreen> {
       if (!mounted || !SessionService.isSessionActive(sessionEpoch)) return;
       if (res['success'] == true && res['data'] != null) {
         final data = res['data'];
-        final List items = data is Map ? (data['orders'] ?? []) : (data is List ? data : []);
+        final List items = data is Map
+            ? (data['orders'] ?? [])
+            : (data is List ? data : []);
         if (items.isEmpty) {
           _baselineOrdersLoaded = true;
           return;
@@ -111,7 +112,9 @@ class _FranchiseMainScreenState extends State<FranchiseMainScreen> {
                 .map((it) => Map<String, dynamic>.from(it as Map))
                 .toList();
             final firstPending = ordersMapped.first;
-            final pId = firstPending['id'] is int ? firstPending['id'] as int : int.tryParse('${firstPending['id']}') ?? 0;
+            final pId = firstPending['id'] is int
+                ? firstPending['id'] as int
+                : int.tryParse('${firstPending['id']}') ?? 0;
             if (!_alertedOrderIds.contains(pId)) {
               _alertedOrderIds.add(pId);
               _showNewOrderAlert(
@@ -132,19 +135,32 @@ class _FranchiseMainScreenState extends State<FranchiseMainScreen> {
     } catch (_) {}
   }
 
-  void _showNewOrderAlert(Map<String, dynamic> order, {bool isPendingOnLogin = false, int pendingCount = 1}) {
-    if (!mounted || !SessionService.isSessionActive(SessionService.currentSessionEpoch)) return;
-    final orderNum = order['order_id'] ?? order['order_code'] ?? order['id'] ?? 'New';
+  void _showNewOrderAlert(
+    Map<String, dynamic> order, {
+    bool isPendingOnLogin = false,
+    int pendingCount = 1,
+  }) {
+    if (!mounted ||
+        !SessionService.isSessionActive(SessionService.currentSessionEpoch))
+      return;
+    final orderNum =
+        order['order_id'] ?? order['order_code'] ?? order['id'] ?? 'New';
     final cust = order['customer_name'] ?? order['name'] ?? 'Customer';
     final amt = order['total_amount'] ?? order['amount'] ?? '';
     final address = order['delivery_address'] ?? order['address'] ?? '';
 
     void openTargetOrder() {
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      final tRawId = order['id'] is int ? order['id'] as int : int.tryParse('${order['id']}') ?? 0;
-      final tCode = (order['order_id'] ?? order['orderId'] ?? order['order_code'] ?? 'ORD-$tRawId')
-          .toString()
-          .replaceAll('#', '');
+      final tRawId = order['id'] is int
+          ? order['id'] as int
+          : int.tryParse('${order['id']}') ?? 0;
+      final tCode =
+          (order['order_id'] ??
+                  order['orderId'] ??
+                  order['order_code'] ??
+                  'ORD-$tRawId')
+              .toString()
+              .replaceAll('#', '');
       Navigator.push(
         context,
         MaterialPageRoute(
@@ -188,7 +204,9 @@ class _FranchiseMainScreenState extends State<FranchiseMainScreen> {
                   children: [
                     Text(
                       isPendingOnLogin
-                          ? (pendingCount > 1 ? '$pendingCount NEW ORDERS WAITING' : 'NEW INCOMING ORDER!')
+                          ? (pendingCount > 1
+                                ? '$pendingCount NEW ORDERS WAITING'
+                                : 'NEW INCOMING ORDER!')
                           : 'URGENT: INCOMING ORDER!',
                       style: const TextStyle(
                         fontWeight: FontWeight.w900,
@@ -234,7 +252,11 @@ class _FranchiseMainScreenState extends State<FranchiseMainScreen> {
     if (res['success'] == true && res['data'] is Map<String, dynamic>) {
       final updated = UserModel.fromJson(res['data'] as Map<String, dynamic>);
       final token = await _authRepository.getAccessToken() ?? '';
-      await _authRepository.saveSession(token: token, user: updated, role: updated.role);
+      await _authRepository.saveSession(
+        token: token,
+        user: updated,
+        role: updated.role,
+      );
       if (mounted) {
         setState(() => _currentUser = updated);
       }
@@ -310,12 +332,6 @@ class _FranchiseMainScreenState extends State<FranchiseMainScreen> {
           selectedIcon: Icons.folder_rounded,
         ),
         _FranchiseNavItem(
-          index: 12,
-          title: 'Territory',
-          icon: Icons.location_on_outlined,
-          selectedIcon: Icons.location_on_rounded,
-        ),
-        _FranchiseNavItem(
           index: 13,
           title: 'Reports',
           icon: Icons.bar_chart_outlined,
@@ -378,7 +394,6 @@ class _FranchiseMainScreenState extends State<FranchiseMainScreen> {
           onOpenStock: () => setState(() => currentIndex = 8),
           onOpenSupport: () => _openSupportDialog(),
           onOpenDocuments: () => setState(() => currentIndex = 11),
-          onOpenTerritory: () => setState(() => currentIndex = 12),
           onOpenReports: () => setState(() => currentIndex = 13),
           onOpenProfile: () => setState(() => currentIndex = 14),
           onOpenSettings: () => setState(() => currentIndex = 15),
@@ -405,8 +420,6 @@ class _FranchiseMainScreenState extends State<FranchiseMainScreen> {
         return const FranchiseDashboardScreen(); // Support fallback
       case 11:
         return const FranchiseDocumentsScreen(); // Dealer Information
-      case 12:
-        return const FranchiseTerritoryScreen();
       case 13:
         return FranchiseReportsScreen(
           onOpenCreditLedger: () => setState(() => currentIndex = 8),

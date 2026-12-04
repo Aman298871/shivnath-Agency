@@ -66,12 +66,14 @@ class AuthRepository {
     required String password,
     required String confirmPassword,
     required String city,
-    required String district,
-    required int zoneId,
+    String? district,
+    int? zoneId,
     int? franchiseId,
     String address = '',
     String locality = '',
     String pincode = '',
+    double? latitude,
+    double? longitude,
   }) async {
     return await _authService.registerCustomer(
       name: name,
@@ -86,8 +88,45 @@ class AuthRepository {
       address: address,
       locality: locality,
       pincode: pincode,
+      latitude: latitude,
+      longitude: longitude,
     );
   }
+
+  Future<Map<String, dynamic>> requestMobileOtp({required String phone}) =>
+      _authService.requestMobileOtp(phone: phone);
+
+  Future<Map<String, dynamic>> verifyMobileOtp({
+    required String phone,
+    required String otp,
+    String? name,
+    String? address,
+    double? latitude,
+    double? longitude,
+  }) =>
+      _authService.verifyMobileOtp(
+        phone: phone,
+        otp: otp,
+        name: name,
+        address: address,
+        latitude: latitude,
+        longitude: longitude,
+      );
+
+  Future<Map<String, dynamic>> loginWithGoogle({
+    required String idToken,
+    String? phone,
+    String? address,
+    double? latitude,
+    double? longitude,
+  }) =>
+      _authService.loginWithGoogle(
+        idToken: idToken,
+        phone: phone,
+        address: address,
+        latitude: latitude,
+        longitude: longitude,
+      );
 
   Future<Map<String, dynamic>> getTerritories({String? district}) async {
     return await _authService.getTerritories(district: district ?? '');

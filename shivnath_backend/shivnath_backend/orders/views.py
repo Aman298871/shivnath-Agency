@@ -126,6 +126,17 @@ class OrderListCreateView(APIView):
 
     def post(self, request):
         creator = request.user if (request.user and request.user.is_authenticated) else None
+        idemp_key = str(request.data.get('idempotency_key') or request.headers.get('X-Idempotency-Key') or '').strip()
+        if idemp_key and creator:
+            existing_order = Order.objects.filter(created_by=creator, idempotency_key=idemp_key).first()
+            if existing_order:
+                return Response({
+                    'success': True,
+                    'duplicate_prevented': True,
+                    'message': 'Order already created.',
+                    'order': OrderSerializer(existing_order).data,
+                    'id': existing_order.id,
+                }, status=status.HTTP_200_OK)
         creator_fp = getattr(creator, 'franchise_profile', None) if creator else None
         if not creator_fp and creator:
             from accounts.models import FranchiseProfile
@@ -423,6 +434,40 @@ class OrderListCreateView(APIView):
             auth_delivery_charge = delivery_calc.get('delivery_charge', Decimal('0.00'))
             auth_distance_km = delivery_calc.get('distance_km')
 
+            is_urgent = bool(request.data.get('is_urgent', False))
+            urgent_fee = Decimal('0.00')
+            urgent_dist_km = None
+            urgent_slab_label = ''
+            urgent_pricing_rule = ''
+            if is_urgent and creator:
+                from billing.urgent_delivery_services import calculate_urgent_delivery_fee
+                try:
+                    urg_res = calculate_urgent_delivery_fee(
+                        creator,
+                        dest_lat,
+                        dest_lng,
+                        order_amount=order_data.get('amount'),
+                    )
+                    urgent_fee = urg_res['urgent_fee']
+                    urgent_dist_km = urg_res['distance_km']
+                    urgent_slab_label = urg_res.get('slab_label', '')
+                    urgent_pricing_rule = urg_res.get('pricing_method', '')
+                    client_urg_fee = request.data.get('urgent_delivery_fee')
+                    if client_urg_fee is not None and str(client_urg_fee).strip() != '':
+                        if abs(Decimal(str(client_urg_fee)) - urgent_fee) > Decimal('0.05'):
+                            return Response({
+                                'success': False,
+                                'message': f'Submitted urgent delivery fee (₹{client_urg_fee}) does not match backend-calculated fee (₹{urgent_fee}).',
+                                'error_code': 'URGENT_FEE_MISMATCH',
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                except ValueError as urg_err:
+                    return Response({
+                        'success': False,
+                        'message': str(urg_err),
+                        'error_code': 'URGENT_DELIVERY_INVALID',
+                    }, status=status.HTTP_400_BAD_REQUEST)
+            total_delivery_charge = auth_delivery_charge + urgent_fee
+
             # Optional GST Invoice validation
             is_gst_requested = bool(request.data.get('is_gst_requested', False))
             gstin = str(request.data.get('gstin', '')).strip().upper()
@@ -465,7 +510,7 @@ class OrderListCreateView(APIView):
 
             tax_calc = calculate_order_tax_and_totals(
                 subtotal=subtotal_dec,
-                delivery_fee=auth_delivery_charge,
+                delivery_fee=total_delivery_charge,
                 promo_discount=Decimal(str(request.data.get('discount_amount', 0.0) or 0.0)),
                 points_discount=Decimal(str(request.data.get('points_discount_amount', 0.0) or 0.0)),
                 wallet_debited=Decimal('0.00'),
@@ -482,7 +527,7 @@ class OrderListCreateView(APIView):
 
             # Server-authoritative totals: Client cannot manipulate order total
             order_data['amount'] = float(subtotal_dec)
-            order_data['delivery_charges'] = float(auth_delivery_charge)
+            order_data['delivery_charges'] = float(total_delivery_charge)
             order_data['tax_amount'] = float(tax_amount_dec)
             order_data['delivery_distance_km'] = float(auth_distance_km) if auth_distance_km is not None else None
             order_data['delivery_latitude'] = dest_lat
@@ -550,6 +595,7 @@ class OrderListCreateView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
+            import secrets
             order = serializer.save(
                 created_by=creator,
                 serving_franchise=serving_franchise,
@@ -563,10 +609,17 @@ class OrderListCreateView(APIView):
                 territory=territory_snapshot,
                 delivery_address=delivery_address_val,
                 payment_mode=order_data.get('payment_mode', 'ONLINE'),
-                delivery_charges=auth_delivery_charge,
+                delivery_charges=total_delivery_charge,
                 delivery_distance_km=auth_distance_km,
                 delivery_latitude=dest_lat,
                 delivery_longitude=dest_lng,
+                is_urgent=is_urgent,
+                urgent_delivery_fee=urgent_fee,
+                urgent_distance_km=urgent_dist_km,
+                urgent_slab_label=urgent_slab_label,
+                urgent_pricing_rule=urgent_pricing_rule,
+                qr_token=f"WW-ORD-{secrets.token_hex(8).upper()}",
+                idempotency_key=idemp_key or None,
                 is_gst_requested=is_gst_requested,
                 gstin=gstin,
                 gst_legal_name=gst_legal_name,
@@ -972,6 +1025,21 @@ class OrderDetailView(APIView):
                     {'success': False, 'message': 'You are not authorized to update this order.'},
                     status=status.HTTP_403_FORBIDDEN
                 )
+            req_status_fr = str(data.get('status', '')).strip().lower()
+            if req_status_fr == 'cancelled':
+                pre_dispatch_statuses = [
+                    'order_placement', 'pending', 'placed', 'created',
+                    'plant_approval', 'invoice_generated', 'preparing', 'manufacturing', 'on_hold',
+                ]
+                if (order.status or '').lower() not in pre_dispatch_statuses:
+                    return Response(
+                        {
+                            'success': False,
+                            'message': 'Your order has already been dispatched and can no longer be cancelled.',
+                            'error_code': 'CANCELLATION_DISPATCH_LOCKED',
+                        },
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
             # Franchises cannot modify prices, base items, or financial totals directly
             for forbidden_field in ['grand_total', 'subtotal', 'total_amount', 'discount', 'gst_amount', 'delivery_charge']:
                 data.pop(forbidden_field, None)
@@ -985,9 +1053,17 @@ class OrderDetailView(APIView):
                 )
             req_status = str(data.get('status', '')).strip().lower()
             if req_status == 'cancelled':
-                if order.status not in ['pending', 'placed', 'created', 'plant_approval']:
+                pre_dispatch_statuses = [
+                    'order_placement', 'pending', 'placed', 'created',
+                    'plant_approval', 'invoice_generated', 'preparing', 'manufacturing', 'on_hold',
+                ]
+                if (order.status or '').lower() not in pre_dispatch_statuses:
                     return Response(
-                        {'success': False, 'message': f'Cannot cancel order in status "{order.status}". Contact support.', 'error_code': 'CANCELLATION_NOT_ALLOWED'},
+                        {
+                            'success': False,
+                            'message': 'Your order has already been dispatched and can no longer be cancelled.',
+                            'error_code': 'CANCELLATION_DISPATCH_LOCKED',
+                        },
                         status=status.HTTP_400_BAD_REQUEST
                     )
                 cancel_notes = data.get('notes', 'Cancelled by customer.')
@@ -1187,7 +1263,6 @@ class OrderStatusUpdateView(APIView):
         status_aliases = {
             'dispatched': 'dispatch',
             'in_transit': 'dispatch',
-            'out_for_delivery': 'dispatch',
             'shipped': 'dispatch',
             'approved': 'plant_approval',
             'admin_approved': 'plant_approval',
@@ -1857,9 +1932,28 @@ class RazorpayCreateOrderAPIView(APIView):
                 )
 
         if order and razorpay_order_id:
+            old_ps = order.payment_status or 'pending'
             order.razorpay_order_id = razorpay_order_id
             order.payment_mode = 'MOCK_RAZORPAY' if is_mock_mode else 'RAZORPAY'
-            order.save(update_fields=['razorpay_order_id', 'payment_mode'])
+            if old_ps in ('pending', 'failed', ''):
+                order.payment_status = 'initiated'
+                order.save(update_fields=['razorpay_order_id', 'payment_mode', 'payment_status'])
+                try:
+                    from billing.payment_lifecycle_services import log_payment_status_history
+                    log_payment_status_history(
+                        order=order,
+                        invoice=getattr(order, 'invoice', None),
+                        old_status=old_ps,
+                        new_status='initiated',
+                        amount=Decimal(str(amount_val or 0)),
+                        remaining_balance=Decimal(str(order.grand_total or order.amount or 0)),
+                        changed_by=request.user,
+                        notes=f"Payment initiated via {order.payment_mode} ({razorpay_order_id}).",
+                    )
+                except Exception:
+                    pass
+            else:
+                order.save(update_fields=['razorpay_order_id', 'payment_mode'])
 
         is_test_mode = key_id.startswith('rzp_test_') or razorpay_env == 'TEST'
 
@@ -2261,39 +2355,21 @@ class RazorpayWebhookAPIView(APIView):
             payment_entity = payload.get('payload', {}).get('payment', {}).get('entity', {})
             rzp_order_id = payment_entity.get('order_id')
             rzp_payment_id = payment_entity.get('id')
+            amount_paise = payment_entity.get('amount')
 
             if rzp_order_id:
                 order = Order.objects.filter(razorpay_order_id=rzp_order_id).first()
-                if order and order.payment_status != 'paid':
-                    with transaction.atomic():
-                        order.payment_status = 'paid'
-                        order.razorpay_payment_id = rzp_payment_id or order.razorpay_payment_id
-                        order.save(update_fields=['payment_status', 'razorpay_payment_id'])
-
-                        from billing.models import Invoice, PaymentTransaction
-                        inv = getattr(order, 'invoice', None)
-                        if not inv:
-                            from billing.services import generate_invoice_for_order
-                            inv = generate_invoice_for_order(order)
-
-                        if inv:
-                            inv.status = 'PAID'
-                            inv.amount_paid = inv.grand_total
-                            inv.save(update_fields=['status', 'amount_paid'])
-
-                            PaymentTransaction.objects.get_or_create(
-                                reference_number=rzp_payment_id,
-                                defaults={
-                                    'transaction_number': f"TXN-WH-{order.id}-{uuid.uuid4().hex[:6].upper()}",
-                                    'invoice': inv,
-                                    'payment_method': 'RAZORPAY',
-                                    'amount_paid': inv.grand_total,
-                                    'razorpay_order_id': rzp_order_id,
-                                    'razorpay_payment_id': rzp_payment_id,
-                                    'payment_status': 'SUCCESS',
-                                    'notes': f"Razorpay Webhook ({event}) verified asynchronously",
-                                }
-                            )
+                if order:
+                    from billing.payment_lifecycle_services import record_gateway_payment_atomic
+                    paid_rupees = (Decimal(str(amount_paise)) / Decimal('100')) if amount_paise else None
+                    record_gateway_payment_atomic(
+                        order=order,
+                        razorpay_order_id=rzp_order_id,
+                        razorpay_payment_id=rzp_payment_id or '',
+                        amount_paid=paid_rupees,
+                        payment_method='RAZORPAY',
+                        notes=f"Razorpay Webhook ({event}) verified asynchronously",
+                    )
 
         elif event == 'payment.failed':
             payment_entity = payload.get('payload', {}).get('payment', {}).get('entity', {})
@@ -2303,32 +2379,34 @@ class RazorpayWebhookAPIView(APIView):
 
             if rzp_order_id:
                 order = Order.objects.filter(razorpay_order_id=rzp_order_id).first()
-                if order and order.payment_status != 'paid':
-                    with transaction.atomic():
-                        order.payment_status = 'failed'
-                        order.save(update_fields=['payment_status'])
-
-                        from billing.models import Invoice, PaymentTransaction
-                        inv = getattr(order, 'invoice', None)
-                        if not inv:
-                            from billing.services import generate_invoice_for_order
-                            inv = generate_invoice_for_order(order)
-
-                        if inv:
-                            PaymentTransaction.objects.get_or_create(
-                                reference_number=rzp_payment_id or f"fail_{order.id}",
-                                defaults={
-                                    'transaction_number': f"TXN-FAIL-{order.id}-{uuid.uuid4().hex[:6].upper()}",
-                                    'invoice': inv,
-                                    'payment_method': 'RAZORPAY',
-                                    'amount_paid': 0,
-                                    'razorpay_order_id': rzp_order_id,
-                                    'razorpay_payment_id': rzp_payment_id,
-                                    'payment_status': 'FAILED',
-                                    'notes': f"Razorpay Webhook payment.failed: {error_desc}",
-                                }
-                            )
+                if order:
+                    from billing.payment_lifecycle_services import record_gateway_payment_failure_atomic
+                    record_gateway_payment_failure_atomic(
+                        order=order,
+                        razorpay_order_id=rzp_order_id,
+                        razorpay_payment_id=rzp_payment_id or '',
+                        error_desc=error_desc,
+                    )
             return Response({'success': True, 'status': 'ok', 'event': event, 'message': 'Payment failure recorded.'}, status=status.HTTP_200_OK)
+
+        elif event in ('refund.created', 'refund.processed'):
+            refund_entity = payload.get('payload', {}).get('refund', {}).get('entity', {})
+            rzp_payment_id = refund_entity.get('payment_id') or ''
+            rzp_refund_id = refund_entity.get('id') or ''
+            refund_paise = refund_entity.get('amount') or 0
+            if rzp_payment_id and refund_paise:
+                order = Order.objects.filter(razorpay_payment_id=rzp_payment_id).first()
+                if order:
+                    from billing.payment_lifecycle_services import process_order_refund_atomic
+                    process_order_refund_atomic(
+                        order=order,
+                        refund_amount=Decimal(str(refund_paise)) / Decimal('100'),
+                        refund_reason=f"Razorpay webhook {event}",
+                        refund_reference=rzp_refund_id,
+                        idempotency_key=f"wh_{event}_{rzp_refund_id}" if rzp_refund_id else None,
+                        mark_initiated_only=(event == 'refund.created'),
+                    )
+            return Response({'success': True, 'status': 'ok', 'event': event, 'message': 'Refund event processed.'}, status=status.HTTP_200_OK)
 
         return Response({'success': True, 'status': 'ok', 'event': event}, status=status.HTTP_200_OK)
 
@@ -2808,4 +2886,170 @@ class CustomOrderQuotationActionView(APIView):
             'unit_price': str(quotation.unit_quotation_price),
             'quantity': custom_req.quantity,
         }, status=status.HTTP_201_CREATED)
+
+
+class OrderQRLookupView(APIView):
+    """Identifies an order from its opaque QR token (customer own order or authorized admin/franchise)."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, qr_token):
+        clean_tok = qr_token.replace('WW:ORD:', '').strip()
+        order = Order.objects.filter(qr_token=clean_tok).first()
+        if not order:
+            return Response({'success': False, 'message': 'Invalid or unknown order QR code.'}, status=status.HTTP_404_NOT_FOUND)
+
+        prof = getattr(request.user, 'profile', None)
+        is_staff = request.user.is_superuser or (prof and prof.role in ('super_admin', 'admin', 'franchise', 'staff', 'sales_executive'))
+        if not is_staff and order.created_by_id != request.user.id:
+            return Response({'success': False, 'message': 'Not authorized to view this order QR.'}, status=status.HTTP_403_FORBIDDEN)
+
+        return Response({
+            'success': True,
+            'qr_type': 'ORDER',
+            'order_id': order.id,
+            'order_code': order.order_code,
+            'qr_token': order.qr_token,
+            'status': order.status,
+            'is_urgent': order.is_urgent,
+            'urgent_delivery_fee': str(order.urgent_delivery_fee),
+            'grand_total': str(order.grand_total),
+            'delivery_address': order.delivery_address or '',
+        })
+
+
+class OrderCancelView(APIView):
+    """
+    POST /api/orders/<pk>/cancel/
+    Dedicated pre-dispatch cancellation endpoint for Customer and Franchise orders.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        from django.db import transaction
+        from orders.services import cancel_order_atomic
+        from accounts.models import AdminNotification
+
+        user = request.user
+        prof = getattr(user, 'profile', None)
+        role = getattr(prof, 'role', '') if prof else ''
+        is_admin = user.is_superuser or user.is_staff or role in ('admin', 'super_admin')
+        is_franchise = not is_admin and (role == 'franchise' or bool(getattr(user, 'franchise_profile', None)))
+
+        reason = (request.data.get('reason') or request.data.get('notes') or '').strip()
+        admin_override = bool(request.data.get('admin_override'))
+
+        with transaction.atomic():
+            order = Order.objects.select_for_update().filter(pk=pk).first()
+            if not order:
+                return Response({'success': False, 'message': 'Order not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+            if not is_admin:
+                if is_franchise:
+                    fp = getattr(user, 'franchise_profile', None)
+                    is_allowed = fp and (
+                        order.created_by_id == user.id
+                        or order.serving_franchise_id == fp.id
+                        or order.registered_franchise_id == fp.id
+                    )
+                    if not is_allowed:
+                        return Response({'success': False, 'message': 'You are not authorized to cancel this order.'}, status=status.HTTP_403_FORBIDDEN)
+                else:
+                    if order.created_by_id != user.id:
+                        return Response({'success': False, 'message': 'You are not authorized to cancel this order.'}, status=status.HTTP_403_FORBIDDEN)
+
+            cur_status = (order.status or '').lower().strip()
+            if cur_status == 'cancelled':
+                return Response({'success': True, 'message': 'Order is already cancelled.', 'order': OrderSerializer(order).data})
+
+            pre_dispatch_statuses = {
+                'order_placement', 'pending', 'placed', 'created',
+                'plant_approval', 'invoice_generated', 'preparing', 'manufacturing', 'on_hold',
+            }
+            if cur_status not in pre_dispatch_statuses:
+                if not (is_admin and admin_override and reason):
+                    return Response(
+                        {
+                            'success': False,
+                            'message': 'Your order has already been dispatched and can no longer be cancelled.',
+                            'error_code': 'CANCELLATION_DISPATCH_LOCKED',
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+            order.cancelled_at = timezone.now()
+            order.cancelled_by = user
+            order.cancellation_reason = reason or 'Cancelled by user before dispatch.'
+            order.save(update_fields=['cancelled_at', 'cancelled_by', 'cancellation_reason'])
+
+            cancel_notes = reason or f"Cancelled by {user.get_full_name() or user.username} before dispatch."
+            if is_admin and admin_override and cur_status not in pre_dispatch_statuses:
+                from orders.services import transition_order_status
+                transition_order_status(order, 'cancelled', actor=user, notes=f"[ADMIN OVERRIDE] {cancel_notes}", bypass_validation=True)
+            else:
+                cancel_order_atomic(order, actor=user, notes=cancel_notes)
+
+            try:
+                AdminNotification.objects.create(
+                    title=f"Order #{order.order_code} Cancelled",
+                    message=f"Order #{order.order_code} was cancelled by {user.get_full_name() or user.username}. Reason: {order.cancellation_reason}",
+                    notification_type='order_cancelled',
+                    reference_id=order.id,
+                )
+            except Exception:
+                pass
+
+            order.refresh_from_db()
+            return Response(
+                {
+                    'success': True,
+                    'message': f'Order #{order.order_code} has been cancelled.',
+                    'order': OrderSerializer(order).data,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+
+class OrderRefundView(APIView):
+    """
+    POST /api/orders/<pk>/refund/
+    Admin-only endpoint to initiate or record a partial/full refund without altering order delivery history.
+    """
+    permission_classes = [IsAdminRole]
+
+    def post(self, request, pk):
+        from billing.payment_lifecycle_services import process_order_refund_atomic
+
+        order = get_object_or_404(Order, pk=pk)
+        refund_amount = request.data.get('refund_amount') or request.data.get('amount')
+        if refund_amount is None:
+            return Response({'success': False, 'message': 'refund_amount is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        refund_reason = (request.data.get('refund_reason') or request.data.get('reason') or '').strip()
+        refund_reference = (request.data.get('refund_reference') or request.data.get('reference_number') or '').strip()
+        idempotency_key = (request.data.get('idempotency_key') or '').strip() or None
+        mark_initiated_only = bool(request.data.get('mark_initiated_only', False))
+
+        try:
+            txn, is_dup = process_order_refund_atomic(
+                order=order,
+                refund_amount=refund_amount,
+                refund_reason=refund_reason,
+                refund_reference=refund_reference,
+                actor=request.user,
+                idempotency_key=idempotency_key,
+                mark_initiated_only=mark_initiated_only,
+            )
+            order.refresh_from_db()
+            return Response(
+                {
+                    'success': True,
+                    'is_duplicate': is_dup,
+                    'message': 'Refund already recorded (idempotent).' if is_dup else ('Refund initiated.' if mark_initiated_only else 'Refund recorded.'),
+                    'transaction_number': txn.transaction_number,
+                    'order': OrderSerializer(order).data,
+                },
+                status=status.HTTP_200_OK,
+            )
+        except ValueError as ve:
+            return Response({'success': False, 'message': str(ve)}, status=status.HTTP_400_BAD_REQUEST)
 

@@ -396,12 +396,14 @@ class OrderService {
     final double? rawOutstanding = double.tryParse(item['outstanding_balance']?.toString() ?? '') ??
         double.tryParse(item['outstanding_amount']?.toString() ?? '');
 
-    final bool isExplicitlyPaid = item['payment_collected'] == true ||
-        (item['payment_status']?.toString().toLowerCase() == 'paid') ||
-        (item['invoice_status']?.toString().toUpperCase() == 'PAID');
+    final rawPs = (item['payment_status']?.toString() ?? '').toLowerCase().trim();
+    final bool isExplicitlyPaid = rawPs == 'paid' ||
+        (item['payment_collected'] == true && !['refunded', 'partially_refunded', 'refund_initiated', 'failed'].contains(rawPs)) ||
+        (item['invoice_status']?.toString().toUpperCase() == 'PAID' && !['refunded', 'partially_refunded', 'refund_initiated', 'failed'].contains(rawPs));
 
-    final bool isSettledByMath = (totalAmt > 0 && rawAmtPaid >= totalAmt - 0.05) ||
-        (rawOutstanding != null && rawOutstanding <= 0.05 && rawAmtPaid > 0);
+    final bool isSettledByMath = !['refunded', 'partially_refunded', 'refund_initiated', 'failed', 'initiated'].contains(rawPs) &&
+        ((totalAmt > 0 && rawAmtPaid >= totalAmt - 0.05) ||
+            (rawOutstanding != null && rawOutstanding <= 0.05 && rawAmtPaid > 0));
 
     final bool isPaid = isExplicitlyPaid || isSettledByMath;
 
@@ -411,14 +413,33 @@ class OrderService {
         ? 0.0
         : (rawOutstanding ?? (totalAmt - amtPaid).clamp(0.0, totalAmt));
 
-    final bool isPartial = !isPaid && amtPaid > 0.05 && outstandingBal > 0.05;
+    final bool isPartial = !isPaid && (rawPs == 'partial' || (amtPaid > 0.05 && outstandingBal > 0.05));
 
+    String resolvedPaymentStatus;
     String paymentLabel;
-    if (isPaid) {
-      paymentLabel = 'PAYMENT COLLECTED';
+    if (rawPs == 'refunded') {
+      resolvedPaymentStatus = 'refunded';
+      paymentLabel = 'REFUNDED';
+    } else if (rawPs == 'partially_refunded') {
+      resolvedPaymentStatus = 'partially_refunded';
+      paymentLabel = 'PARTIALLY REFUNDED';
+    } else if (rawPs == 'refund_initiated') {
+      resolvedPaymentStatus = 'refund_initiated';
+      paymentLabel = 'REFUND INITIATED';
+    } else if (rawPs == 'failed') {
+      resolvedPaymentStatus = 'failed';
+      paymentLabel = 'PAYMENT FAILED';
+    } else if (rawPs == 'initiated') {
+      resolvedPaymentStatus = 'initiated';
+      paymentLabel = 'PAYMENT INITIATED';
+    } else if (isPaid) {
+      resolvedPaymentStatus = 'paid';
+      paymentLabel = 'PAYMENT RECEIVED';
     } else if (isPartial) {
+      resolvedPaymentStatus = 'partial';
       paymentLabel = 'PARTIALLY PAID';
     } else {
+      resolvedPaymentStatus = 'pending';
       paymentLabel = 'PAYMENT PENDING';
     }
 
@@ -469,9 +490,19 @@ class OrderService {
 
       'payment': paymentLabel,
 
-      'payment_status': isPaid ? 'paid' : (isPartial ? 'partial' : 'pending'),
+      'payment_status': resolvedPaymentStatus,
 
       'payment_collected': isPaid,
+
+      'payment_transactions': item['payment_transactions'] is List ? item['payment_transactions'] : [],
+      'refund_transactions': item['refund_transactions'] is List ? item['refund_transactions'] : [],
+      'total_refunded': double.tryParse(item['total_refunded']?.toString() ?? '0') ?? 0.0,
+      'payment_status_history': item['payment_status_history'] is List ? item['payment_status_history'] : [],
+      'can_cancel': item['can_cancel'] == true,
+      'cancellation_locked_reason': item['cancellation_locked_reason']?.toString() ?? '',
+      'cancellation_reason': item['cancellation_reason']?.toString() ?? '',
+      'cancelled_at': item['cancelled_at']?.toString() ?? '',
+      'cancelled_by_name': item['cancelled_by_name']?.toString() ?? '',
 
       'is_pending_verification': false,
 
@@ -508,6 +539,10 @@ class OrderService {
       'invoice_grand_total': totalAmt,
       'delivery_charges': double.tryParse(item['delivery_charges']?.toString() ?? '0') ?? 0.0,
       'delivery_distance_km': item['delivery_distance_km'] != null ? double.tryParse(item['delivery_distance_km'].toString()) : null,
+      'is_urgent': item['is_urgent'] == true,
+      'urgent_delivery_fee': double.tryParse(item['urgent_delivery_fee']?.toString() ?? '0') ?? 0.0,
+      'urgent_distance_km': item['urgent_distance_km'] != null ? double.tryParse(item['urgent_distance_km'].toString()) : null,
+      'urgent_slab_label': item['urgent_slab_label']?.toString() ?? '',
       'discount_amount': double.tryParse(item['discount_amount']?.toString() ?? '0') ?? 0.0,
       'points_discount_amount': double.tryParse(item['points_discount_amount']?.toString() ?? '0') ?? 0.0,
       'wallet_amount_debited': double.tryParse(item['wallet_amount_debited']?.toString() ?? '0') ?? 0.0,
@@ -523,6 +558,45 @@ class OrderService {
 
       'raw': item,
     };
+  }
+
+  // =====================================================
+  // CANCEL ORDER (CUSTOMER / FRANCHISE - PRE-DISPATCH)
+  // =====================================================
+  Future<Map<String, dynamic>> cancelOrder({
+    required int orderId,
+    String reason = '',
+  }) async {
+    try {
+      final response = await ApiClient.post(
+        Uri.parse('$baseUrl/api/orders/$orderId/cancel/'),
+        headers: await _headers(),
+        body: jsonEncode({
+          'reason': reason.trim(),
+        }),
+      );
+      return _decodeResponse(response);
+    } catch (e) {
+      return {'success': false, 'message': 'Network error while cancelling order.'};
+    }
+  }
+
+  Future<Map<String, dynamic>> cancelDealerStockRequest({
+    required int requestId,
+    String reason = '',
+  }) async {
+    try {
+      final response = await ApiClient.post(
+        Uri.parse('$baseUrl/api/inventory/dealer-stock-requests/$requestId/cancel/'),
+        headers: await _headers(),
+        body: jsonEncode({
+          'reason': reason.trim(),
+        }),
+      );
+      return _decodeResponse(response);
+    } catch (e) {
+      return {'success': false, 'message': 'Network error while cancelling order.'};
+    }
   }
 
   // =====================================================
@@ -590,7 +664,11 @@ class OrderService {
       };
     }
 
-    String message = 'Something went wrong.';
+    String message = response.body.trimLeft().startsWith('<')
+        ? 'Server returned an unexpected HTML response (HTTP ${response.statusCode}). Please ensure the backend is updated.'
+        : (response.statusCode == 404
+            ? 'Requested action is not available on the server (HTTP 404).'
+            : 'Something went wrong (HTTP ${response.statusCode}).');
 
     if (decoded is Map<String, dynamic>) {
       if (decoded['code'] == 'token_not_valid' ||

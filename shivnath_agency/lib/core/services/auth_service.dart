@@ -366,12 +366,14 @@ class AuthService {
     required String password,
     required String confirmPassword,
     required String city,
-    required String district,
-    required int zoneId,
+    String? district,
+    int? zoneId,
     int? franchiseId,
     String address = '',
     String locality = '',
     String pincode = '',
+    double? latitude,
+    double? longitude,
   }) async {
     final res = await _post(
       '/api/auth/register/customer/',
@@ -382,12 +384,14 @@ class AuthService {
         'password': password,
         'confirm_password': confirmPassword,
         'city': city,
-        'district': district,
-        'zone_id': zoneId,
+        if (district != null && district.isNotEmpty) 'district': district,
+        if (zoneId != null) 'zone_id': zoneId,
         'franchise_id': ?franchiseId,
         if (address.isNotEmpty) 'address': address,
         if (locality.isNotEmpty) 'locality': locality,
         if (pincode.isNotEmpty) 'pincode': pincode,
+        if (latitude != null) 'latitude': latitude,
+        if (longitude != null) 'longitude': longitude,
       },
       allowRetry: false,
     );
@@ -1162,6 +1166,98 @@ class AuthService {
       return {'success': false, 'message': decoded['message'] ?? decoded['error'] ?? 'Failed to fetch admin performance reporting'};
     } catch (_) {
       return {'success': false, 'message': 'Server unavailable. Please try again.'};
+    }
+  }
+
+  Future<Map<String, dynamic>> requestMobileOtp({required String phone, String purpose = 'login'}) async {
+    return _post('/api/auth/otp/request/', {'phone': phone.trim(), 'purpose': purpose}, allowRetry: false);
+  }
+
+  Future<Map<String, dynamic>> verifyMobileOtp({
+    required String phone,
+    required String otp,
+    String? name,
+    String? address,
+    double? latitude,
+    double? longitude,
+  }) async {
+    return _post(
+      '/api/auth/otp/verify/',
+      {
+        'phone': phone.trim(),
+        'otp': otp.trim(),
+        if (name != null && name.isNotEmpty) 'name': name.trim(),
+        if (address != null && address.isNotEmpty) 'address': address.trim(),
+        if (latitude != null) 'latitude': latitude,
+        if (longitude != null) 'longitude': longitude,
+      },
+      allowRetry: false,
+    );
+  }
+
+  Future<Map<String, dynamic>> loginWithGoogle({
+    required String idToken,
+    String? phone,
+    String? address,
+    double? latitude,
+    double? longitude,
+  }) async {
+    return _post(
+      '/api/auth/google/',
+      {
+        'id_token': idToken,
+        if (phone != null && phone.isNotEmpty) 'phone': phone.trim(),
+        if (address != null && address.isNotEmpty) 'address': address.trim(),
+        if (latitude != null) 'latitude': latitude,
+        if (longitude != null) 'longitude': longitude,
+      },
+      allowRetry: false,
+    );
+  }
+
+  Future<Map<String, dynamic>> getMyCustomerQr() async {
+    final token = await SessionService().getAccessToken();
+    try {
+      final response = await ApiClient.get(
+        Uri.parse('$baseUrl/api/accounts/qr/me/'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+        },
+      ).timeout(const Duration(seconds: 12));
+      final decoded = jsonDecode(response.body);
+      if (response.statusCode >= 200 && response.statusCode < 300 && decoded['success'] == true) {
+        return {'success': true, 'data': decoded};
+      }
+      return {'success': false, 'message': decoded['message'] ?? 'Unable to load QR code.'};
+    } catch (_) {
+      return {'success': false, 'message': 'Network error loading QR code.'};
+    }
+  }
+
+  Future<Map<String, dynamic>> lookupQrToken(String rawPayload) async {
+    final token = await SessionService().getAccessToken();
+    final trimmed = rawPayload.trim();
+    final isOrder = trimmed.startsWith('WW:ORD:') || trimmed.startsWith('WW-ORD-');
+    final clean = trimmed.replaceFirst('WW:ORD:', '').replaceFirst('WW:CUST:', '');
+    final path = isOrder ? '/api/orders/qr/$clean/' : '/api/accounts/qr/lookup/$clean/';
+    try {
+      final response = await ApiClient.get(
+        Uri.parse('$baseUrl$path'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+        },
+      ).timeout(const Duration(seconds: 12));
+      final decoded = jsonDecode(response.body);
+      if (response.statusCode >= 200 && response.statusCode < 300 && decoded['success'] == true) {
+        return {'success': true, 'data': decoded};
+      }
+      return {'success': false, 'message': decoded['message'] ?? 'Invalid or unknown QR code.'};
+    } catch (_) {
+      return {'success': false, 'message': 'Unable to verify QR code.'};
     }
   }
 }

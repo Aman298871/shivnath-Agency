@@ -119,6 +119,42 @@ class UserProfile(models.Model):
         related_name='user_profiles'
     )
 
+    registered_latitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        help_text="Customer registered delivery GPS latitude"
+    )
+    registered_longitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        help_text="Customer registered delivery GPS longitude"
+    )
+    qr_token = models.CharField(
+        max_length=64,
+        unique=True,
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Opaque non-sensitive QR identifier for customer identification"
+    )
+    google_sub = models.CharField(
+        max_length=128,
+        unique=True,
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Verified Google OAuth subject identifier"
+    )
+    auth_provider = models.CharField(
+        max_length=30,
+        default='password',
+        blank=True
+    )
+
     status = models.CharField(
         max_length=20,
         choices=STATUS_CHOICES,
@@ -1424,6 +1460,54 @@ def publish_system_event(event_type, payload=None, target_scope='global', franch
         import logging
         logging.getLogger(__name__).warning("SystemEvent publication failed: %s", err)
         return None
+
+
+class MobileOTPChallenge(models.Model):
+    """Stores hashed mobile OTP challenges with expiry, attempt limits, and resend tracking."""
+    phone = models.CharField(max_length=15, db_index=True)
+    otp_hash = models.CharField(max_length=128)
+    purpose = models.CharField(max_length=30, default='login')
+    attempts = models.PositiveIntegerField(default=0)
+    resend_count = models.PositiveIntegerField(default=1)
+    expires_at = models.DateTimeField()
+    last_sent_at = models.DateTimeField(auto_now=True)
+    is_used = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [models.Index(fields=['phone', '-created_at'])]
+
+
+class AppDistributionConfig(models.Model):
+    """Single centrally managed official App Link & Play Store redirect config for Water Wala App QR."""
+    app_link_url = models.URLField(
+        max_length=500,
+        default='https://api.shivnathagencies.com/app',
+        help_text='Official HTTPS App Link encoded inside the printed QR code',
+    )
+    play_store_url = models.URLField(
+        max_length=500,
+        default='https://play.google.com/store/apps/details?id=com.shivnath.waterwala',
+        help_text='Fallback Google Play Store URL when Water Wala is not installed',
+    )
+    android_package_name = models.CharField(
+        max_length=150,
+        default='com.shivnath.waterwala',
+    )
+    sha256_fingerprints = models.TextField(
+        blank=True,
+        default='',
+        help_text='Comma-separated SHA-256 certificate fingerprints for Android App Links assetlinks.json',
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    @classmethod
+    def get_active(cls):
+        obj = cls.objects.first()
+        if not obj:
+            obj = cls.objects.create()
+        return obj
 
 
 

@@ -603,6 +603,11 @@ class DealerStockRequestSerializer(serializers.ModelSerializer):
     pending_dispatch_quantity = serializers.IntegerField(read_only=True)
     pending_approval_quantity = serializers.IntegerField(read_only=True)
     invoice_summary = serializers.SerializerMethodField()
+    can_cancel = serializers.SerializerMethodField()
+    cancellation_locked_reason = serializers.SerializerMethodField()
+    payment_status = serializers.SerializerMethodField()
+    payment_transactions = serializers.SerializerMethodField()
+    payment_status_history = serializers.SerializerMethodField()
 
     def get_invoice_summary(self, obj):
         try:
@@ -616,9 +621,87 @@ class DealerStockRequestSerializer(serializers.ModelSerializer):
             'invoice_number': inv.invoice_number,
             'grand_total': float(inv.grand_total or 0),
             'amount_paid': float(inv.amount_paid or 0),
+            'outstanding_balance': float(inv.outstanding_balance or 0),
             'status': inv.status,
             'tax_rate': float(inv.tax_rate or 0),
         }
+
+    def get_can_cancel(self, obj):
+        st = (obj.status or '').upper().strip()
+        return st in {
+            'REQUESTED', 'UNDER_REVIEW', 'APPROVED',
+            'PRODUCTION_PENDING', 'PRODUCTION_IN_PROGRESS', 'PRODUCTION_COMPLETED',
+            'PREPARED', 'READY_FOR_DISPATCH', 'ON_HOLD',
+        }
+
+    def get_cancellation_locked_reason(self, obj):
+        st = (obj.status or '').upper().strip()
+        if st in {'DISPATCHED', 'RECEIVED', 'COMPLETED', 'PARTIALLY_FULFILLED'}:
+            return 'Your order has already been dispatched and can no longer be cancelled.'
+        return ''
+
+    def get_payment_status(self, obj):
+        try:
+            inv = obj.invoice
+        except Exception:
+            inv = None
+        if not inv:
+            return 'pending'
+        if inv.status == 'PAID':
+            return 'paid'
+        if inv.status == 'PARTIALLY_PAID':
+            return 'partial'
+        if inv.status == 'PAYMENT_PENDING_VERIFICATION':
+            return 'initiated'
+        return 'pending'
+
+    def get_payment_transactions(self, obj):
+        try:
+            inv = obj.invoice
+        except Exception:
+            inv = None
+        if not inv:
+            return []
+        return [
+            {
+                'id': t.id,
+                'transaction_number': t.transaction_number,
+                'transaction_type': t.transaction_type,
+                'payment_method': t.payment_method,
+                'amount_paid': float(t.amount_paid or 0),
+                'refund_amount': float(t.refund_amount or 0),
+                'refund_reason': t.refund_reason,
+                'reference_number': t.reference_number or '',
+                'payment_status': t.payment_status,
+                'payment_date': t.payment_date.isoformat() if t.payment_date else None,
+                'notes': t.notes,
+            }
+            for t in inv.payments.all().order_by('-payment_date', '-id')
+        ]
+
+    def get_payment_status_history(self, obj):
+        try:
+            from billing.models import PaymentStatusHistory
+            from django.db.models import Q
+            inv = getattr(obj, 'invoice', None)
+            q = Q(stock_request=obj)
+            if inv:
+                q |= Q(invoice=inv)
+            return [
+                {
+                    'id': h.id,
+                    'old_status': h.old_status,
+                    'new_status': h.new_status,
+                    'amount': float(h.amount or 0),
+                    'remaining_balance': float(h.remaining_balance or 0),
+                    'changed_by_name': (h.changed_by.get_full_name() or h.changed_by.username) if h.changed_by else 'System',
+                    'notes': h.notes,
+                    'created_at': h.created_at.isoformat() if h.created_at else None,
+                }
+                for h in PaymentStatusHistory.objects.filter(q).select_related('changed_by').order_by('created_at', 'id')
+            ]
+        except Exception:
+            return []
 
     class Meta:
         model = DealerStockRequest
@@ -648,6 +731,17 @@ class DealerStockRequestSerializer(serializers.ModelSerializer):
             'allocations',
             'status_history',
             'invoice_summary',
+            'can_cancel',
+            'cancellation_locked_reason',
+            'payment_status',
+            'payment_transactions',
+            'payment_status_history',
+            'cancelled_at',
+            'cancellation_reason',
+            'is_urgent',
+            'urgent_delivery_fee',
+            'urgent_distance_km',
+            'urgent_slab_label',
         ]
 
 

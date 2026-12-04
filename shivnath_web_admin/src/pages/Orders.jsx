@@ -39,6 +39,7 @@ export default function Orders() {
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [urgentFilter, setUrgentFilter] = useState('ALL');
   const [franchiseFilter, setFranchiseFilter] = useState('ALL');
   const [dateFilter, setDateFilter] = useState('ALL');
 
@@ -84,6 +85,38 @@ export default function Orders() {
   const [collectRef, setCollectRef] = useState('');
   const [collectNotes, setCollectNotes] = useState('');
   const [paymentError, setPaymentError] = useState('');
+
+  // Refund Modal State
+  const [isRefundModalOpen, setIsRefundModalOpen] = useState(false);
+  const [refundAmount, setRefundAmount] = useState('');
+  const [refundReason, setRefundReason] = useState('');
+  const [refundRef, setRefundRef] = useState('');
+  const [refundMarkInitiated, setRefundMarkInitiated] = useState(false);
+  const [refundError, setRefundError] = useState('');
+
+  const handleRecordRefund = async () => {
+    if (!selectedOrder) return;
+    setRefundError('');
+    try {
+      setIsUpdatingStatus(true);
+      const res = await apiClient.post(`/api/orders/${selectedOrder.id}/refund/`, {
+        refund_amount: refundAmount,
+        refund_reason: refundReason.trim() || 'Admin refund / reversal',
+        refund_reference: refundRef.trim(),
+        mark_initiated_only: refundMarkInitiated,
+      });
+      if (res.data?.order) {
+        setSelectedOrder(res.data.order);
+      }
+      setActionSuccess(res.data?.message || 'Refund processed successfully.');
+      setIsRefundModalOpen(false);
+      fetchOrders();
+    } catch (err) {
+      setRefundError(err?.response?.data?.message || 'Failed to record refund.');
+    } finally {
+      setIsUpdatingStatus(false);
+    }
+  };
 
   const fetchOrders = useCallback(async () => {
     try {
@@ -161,7 +194,7 @@ export default function Orders() {
       handledOrderDeepLinkRef.current = ordId;
       apiClient.get(`/api/orders/${ordId}/`).then((res) => {
         if (res.data?.order || res.data?.id) setSelectedOrder(res.data?.order || res.data);
-      }).catch(() => {});
+      }).catch(() => { });
       const next = new URLSearchParams(searchParams);
       next.delete('orderId');
       setSearchParams(next, { replace: true });
@@ -183,7 +216,7 @@ export default function Orders() {
 
       const res = await apiClient.patch(`/api/orders/${selectedOrder.id}/status/`, payload);
       setActionSuccess(`Order status successfully updated to ${newStatus.toUpperCase()}`);
-      
+
       // Update selected order view in-place if returned
       if (res.data?.order) {
         setSelectedOrder((prev) => ({ ...(prev || {}), ...res.data.order }));
@@ -364,7 +397,7 @@ export default function Orders() {
     // 1. Text Search
     if (search) {
       const q = search.toLowerCase();
-      const matchesSearch = 
+      const matchesSearch =
         String(o.id || '').includes(q) ||
         String(o.order_code || '').toLowerCase().includes(q) ||
         String(o.customer_name || '').toLowerCase().includes(q) ||
@@ -372,6 +405,10 @@ export default function Orders() {
         String(o.phone || '').includes(q);
       if (!matchesSearch) return false;
     }
+
+    // 1b. Urgent Filter
+    if (urgentFilter === 'URGENT' && !o.is_urgent) return false;
+    if (urgentFilter === 'NORMAL' && Boolean(o.is_urgent)) return false;
 
     // 2. Franchise Filter
     if (franchiseFilter !== 'ALL') {
@@ -459,7 +496,7 @@ export default function Orders() {
       </div>
 
       {/* Filters Toolbar */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         {/* Search */}
         <div className="relative w-full">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
@@ -524,6 +561,20 @@ export default function Orders() {
             <option value="MONTH">Past 30 Days</option>
           </select>
         </div>
+
+        {/* Urgent / Normal Filter */}
+        <div>
+          <select
+            value={urgentFilter}
+            onChange={(e) => setUrgentFilter(e.target.value)}
+            aria-label="Order Priority Filter"
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-700 focus:border-sky-500 focus:outline-none"
+          >
+            <option value="ALL">All Orders (Normal + Urgent)</option>
+            <option value="URGENT">Urgent Orders Only</option>
+            <option value="NORMAL">Normal Orders Only</option>
+          </select>
+        </div>
       </div>
 
       {/* Orders Table */}
@@ -554,9 +605,16 @@ export default function Orders() {
                 filteredOrders.map((ord) => {
                   const isDelayed = ord.is_delayed;
                   return (
-                    <tr key={ord.id} className="hover:bg-slate-50/80 transition-colors">
+                    <tr key={ord.id} className={`hover:bg-slate-50/80 transition-colors ${ord.is_urgent ? 'bg-amber-50/30' : ''}`}>
                       <td className="py-3.5 font-bold text-sky-600">
-                        {ord.order_code ? `#${ord.order_code}` : `#ORD-${ord.id}`}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span>{ord.order_code ? `#${ord.order_code}` : `#ORD-${ord.id}`}</span>
+                          {ord.is_urgent && (
+                            <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-300 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-800 uppercase">
+                              Urgent
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3.5">
                         <p className="font-semibold text-slate-900">
@@ -745,13 +803,48 @@ export default function Orders() {
                     Delivery: ₹{selectedOrder.delivery_charges} {selectedOrder.delivery_distance_km ? `(${selectedOrder.delivery_distance_km} km)` : ''}
                   </p>
                 )}
+                {selectedOrder.is_urgent ? (
+                  <div className="mt-2 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[11px] text-amber-900 space-y-0.5">
+                    <div className="font-extrabold text-amber-800 uppercase">URGENT ORDER (Priority Delivery)</div>
+                    <div>Urgent Fee: <span className="font-bold">₹{selectedOrder.urgent_delivery_fee ?? 0}</span></div>
+                    {selectedOrder.urgent_distance_km != null && (
+                      <div>Calculated Distance: <span className="font-bold">{selectedOrder.urgent_distance_km} km</span></div>
+                    )}
+                    {selectedOrder.urgent_slab_label && (
+                      <div>Applied Slab: <span className="font-bold">{selectedOrder.urgent_slab_label}</span></div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mt-2 inline-flex items-center rounded bg-slate-200/70 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                    Normal Delivery
+                  </div>
+                )}
+                {selectedOrder.tax_amount != null && parseFloat(selectedOrder.tax_amount) > 0 && (
+                  <p className="text-slate-500 mt-1 text-[10px]">
+                    GST / Tax: ₹{parseFloat(selectedOrder.tax_amount).toFixed(2)}
+                  </p>
+                )}
               </div>
               <div>
                 <p className="text-slate-400 font-semibold uppercase text-[10px]">Financials & Fulfillment</p>
                 <p className="font-bold text-slate-900 mt-1 text-sm">
-                  ₹{parseFloat(selectedOrder.grand_total ?? selectedOrder.total_amount ?? selectedOrder.amount ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  Total: ₹{parseFloat(selectedOrder.grand_total ?? selectedOrder.total_amount ?? selectedOrder.amount ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                 </p>
-                <div className="mt-1 flex flex-wrap gap-1.5">
+                <div className="mt-1.5 grid grid-cols-3 gap-1.5 text-[10px]">
+                  <div className="rounded bg-emerald-50 border border-emerald-200 px-2 py-1">
+                    <span className="text-emerald-700 font-semibold block">Paid</span>
+                    <span className="font-bold text-emerald-900">₹{parseFloat(selectedOrder.amount_paid ?? 0).toFixed(2)}</span>
+                  </div>
+                  <div className="rounded bg-amber-50 border border-amber-200 px-2 py-1">
+                    <span className="text-amber-700 font-semibold block">Balance</span>
+                    <span className="font-bold text-amber-900">₹{parseFloat(selectedOrder.outstanding_balance ?? 0).toFixed(2)}</span>
+                  </div>
+                  <div className="rounded bg-rose-50 border border-rose-200 px-2 py-1">
+                    <span className="text-rose-700 font-semibold block">Refunded</span>
+                    <span className="font-bold text-rose-900">₹{parseFloat(selectedOrder.total_refunded ?? 0).toFixed(2)}</span>
+                  </div>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
                   <StatusBadge status={selectedOrder.status || selectedOrder.order_status} type="order" />
                   <StatusBadge status={selectedOrder.payment_status || 'UNPAID'} type="payment" />
                   {selectedOrder.payment_mode && (
@@ -760,6 +853,13 @@ export default function Orders() {
                     </span>
                   )}
                 </div>
+                {selectedOrder.status === 'cancelled' && (
+                  <div className="mt-2 rounded-lg bg-rose-50 border border-rose-200 p-2 text-[11px] text-rose-800">
+                    <p className="font-bold">Cancellation Details</p>
+                    <p>Reason: {selectedOrder.cancellation_reason || 'Cancelled before dispatch'}</p>
+                    {selectedOrder.cancelled_by_name && <p className="text-[10px]">By: {selectedOrder.cancelled_by_name}</p>}
+                  </div>
+                )}
                 {selectedOrder.expected_dispatch_date && (
                   <p className="text-slate-600 mt-2 text-[11px]">
                     <span className="font-semibold text-slate-700">Expected Dispatch:</span> {selectedOrder.expected_dispatch_date}
@@ -874,8 +974,19 @@ export default function Orders() {
                       </button>
                     )}
 
-                    {/* 4. Dispatched -> Delivered */}
+                    {/* 4. Dispatched -> Out for Delivery / Delivered */}
                     {cur === 'dispatch' && (
+                      <button
+                        disabled={isUpdatingStatus}
+                        onClick={() => handleUpdateStatus('out_for_delivery')}
+                        className="inline-flex items-center space-x-1.5 rounded-lg bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-100 border border-sky-200 disabled:opacity-50"
+                      >
+                        <Truck className="h-4 w-4" />
+                        <span>Out for Delivery</span>
+                      </button>
+                    )}
+
+                    {(cur === 'dispatch' || cur === 'out_for_delivery') && (
                       <button
                         disabled={isUpdatingStatus}
                         onClick={() => handleUpdateStatus('delivered')}
@@ -931,6 +1042,24 @@ export default function Orders() {
                       </button>
                     )}
 
+                    {/* 7b. Record / Initiate Refund */}
+                    {(parseFloat(selectedOrder.amount_paid ?? 0) > 0 || ['paid', 'partial', 'refund_initiated', 'partially_refunded'].includes((selectedOrder.payment_status || '').toLowerCase())) && (
+                      <button
+                        onClick={() => {
+                          setRefundAmount(String(selectedOrder.amount_paid ?? 0));
+                          setRefundReason('');
+                          setRefundRef('');
+                          setRefundMarkInitiated(false);
+                          setRefundError('');
+                          setIsRefundModalOpen(true);
+                        }}
+                        className="inline-flex items-center space-x-1.5 rounded-lg bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-700 shadow-sm"
+                      >
+                        <RefreshCw className="h-4 w-4" />
+                        <span>Record / Initiate Refund</span>
+                      </button>
+                    )}
+
                     {/* 8. View / Print Invoice */}
                     <button
                       onClick={() => handleViewThermalReceipt(selectedOrder.id)}
@@ -975,7 +1104,7 @@ export default function Orders() {
                     )}
 
                     {/* 11. Cancel Order */}
-                    {!isTerminal && (
+                    {!isTerminal && !['dispatch', 'out_for_delivery'].includes(cur) && (
                       <button
                         disabled={isUpdatingStatus}
                         onClick={() => handleUpdateStatus('cancelled')}
@@ -988,6 +1117,95 @@ export default function Orders() {
                   </div>
                 );
               })()}
+            </div>
+
+            {/* Separate Payment & Refund History + Timelines */}
+            <div className="border-t border-slate-100 pt-4 space-y-4">
+              <div>
+                <h4 className="font-bold text-slate-800 uppercase tracking-wider text-[11px] mb-2">
+                  Transaction & Refund History
+                </h4>
+                {Array.isArray(selectedOrder.payment_transactions) && selectedOrder.payment_transactions.length > 0 ? (
+                  <div className="rounded-xl border border-slate-200 overflow-x-auto">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="bg-slate-50 text-slate-500 font-semibold border-b border-slate-100">
+                        <tr>
+                          <th className="p-2">Txn / Ref</th>
+                          <th className="p-2">Type</th>
+                          <th className="p-2">Mode</th>
+                          <th className="p-2 text-right">Amount</th>
+                          <th className="p-2">Status</th>
+                          <th className="p-2">Notes</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {selectedOrder.payment_transactions.map((tx, idx) => (
+                          <tr key={tx.id || idx}>
+                            <td className="p-2 font-mono text-[10px]">
+                              <div>{tx.transaction_number}</div>
+                              <div className="text-slate-400">{tx.reference_number || tx.refund_reference || '-'}</div>
+                            </td>
+                            <td className="p-2 font-semibold">{tx.transaction_type || 'PAYMENT'}</td>
+                            <td className="p-2">{tx.payment_method}</td>
+                            <td className="p-2 text-right font-bold">
+                              {tx.transaction_type === 'REFUND'
+                                ? `-₹${parseFloat(tx.refund_amount || 0).toFixed(2)}`
+                                : `₹${parseFloat(tx.amount_paid || 0).toFixed(2)}`}
+                            </td>
+                            <td className="p-2">
+                              <StatusBadge status={tx.payment_status} type="payment" />
+                            </td>
+                            <td className="p-2 text-slate-600">{tx.refund_reason || tx.notes || '-'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-400">No payment or refund transactions recorded yet.</p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="rounded-xl border border-slate-200 p-3 bg-slate-50/50">
+                  <h4 className="font-bold text-slate-800 uppercase tracking-wider text-[11px] mb-2">
+                    Order Status Timeline
+                  </h4>
+                  <div className="space-y-2 max-h-48 overflow-y-auto">
+                    {(selectedOrder.status_history || []).map((h, i) => (
+                      <div key={h.id || i} className="text-[11px] border-l-2 border-sky-500 pl-2.5">
+                        <p className="font-bold text-slate-800">{h.new_status}</p>
+                        {h.notes && <p className="text-slate-600">{h.notes}</p>}
+                        <p className="text-[10px] text-slate-400">
+                          {h.changed_by_name || 'System'} • {h.created_at ? new Date(h.created_at).toLocaleString() : ''}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 p-3 bg-slate-50/50">
+                  <h4 className="font-bold text-slate-800 uppercase tracking-wider text-[11px] mb-2">
+                    Payment Status Timeline
+                  </h4>
+                  <div className="space-y-2 max-h-48 overflow-y-auto">
+                    {(selectedOrder.payment_status_history || []).length === 0 ? (
+                      <p className="text-xs text-slate-400">No payment status transitions recorded yet.</p>
+                    ) : (
+                      selectedOrder.payment_status_history.map((ph, i) => (
+                        <div key={ph.id || i} className="text-[11px] border-l-2 border-emerald-500 pl-2.5">
+                          <p className="font-bold text-slate-800">
+                            {ph.new_status} (₹{parseFloat(ph.amount || 0).toFixed(2)})
+                          </p>
+                          {ph.notes && <p className="text-slate-600">{ph.notes}</p>}
+                          <p className="text-[10px] text-slate-400">
+                            Bal: ₹{parseFloat(ph.remaining_balance || 0).toFixed(2)} • {ph.changed_by_name || 'System'}
+                          </p>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </Modal>
@@ -1367,6 +1585,79 @@ export default function Orders() {
                 className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
               >
                 Start Production
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Refund / Reversal Modal */}
+      {isRefundModalOpen && selectedOrder && (
+        <Modal
+          isOpen={true}
+          onClose={() => setIsRefundModalOpen(false)}
+          title={`Process Refund — #${selectedOrder.order_code || selectedOrder.id}`}
+        >
+          <div className="space-y-4 text-xs">
+            {refundError && (
+              <div className="flex items-center space-x-2 rounded-lg bg-rose-50 p-3 text-rose-700 border border-rose-200">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{refundError}</span>
+              </div>
+            )}
+            <div>
+              <label className="block text-slate-700 font-semibold mb-1">Refund Amount (₹)</label>
+              <input
+                type="number"
+                step="0.01"
+                value={refundAmount}
+                onChange={(e) => setRefundAmount(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-800"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-700 font-semibold mb-1">Refund Reference / Gateway ID</label>
+              <input
+                type="text"
+                value={refundRef}
+                onChange={(e) => setRefundRef(e.target.value)}
+                placeholder="e.g. rfnd_12345 or UTR"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-800"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-700 font-semibold mb-1">Refund Reason</label>
+              <textarea
+                rows={2}
+                value={refundReason}
+                onChange={(e) => setRefundReason(e.target.value)}
+                placeholder="Reason for refund or reversal..."
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-800"
+              />
+            </div>
+            <label className="flex items-center space-x-2 text-slate-700">
+              <input
+                type="checkbox"
+                checked={refundMarkInitiated}
+                onChange={(e) => setRefundMarkInitiated(e.target.checked)}
+              />
+              <span>Mark as Refund Initiated only (pending settlement)</span>
+            </label>
+            <div className="flex items-center justify-end space-x-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setIsRefundModalOpen(false)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isUpdatingStatus}
+                onClick={handleRecordRefund}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                Submit Refund
               </button>
             </div>
           </div>

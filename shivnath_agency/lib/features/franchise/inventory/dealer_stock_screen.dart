@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../../core/repositories/inventory_repository.dart';
 import '../../../core/repositories/product_repository.dart';
+import '../../../core/services/OrderService.dart';
+import '../../../core/widgets/cancel_order_dialog.dart';
 import '../../../models/product_model.dart';
 import '../../admin/inventory/dealer_stock_request_fulfillment_screen.dart';
 
@@ -67,20 +69,22 @@ class _DealerStockScreenState extends State<DealerStockScreen>
     });
 
     try {
-      // 1. Fetch batches
-      final batchRes = await _invService.getDealerBatches();
+      final results = await Future.wait([
+        _invService.getDealerBatches(),
+        _invService.getDealerStockRequests(),
+        _productRepository.getProducts(),
+      ]);
+
+      final batchRes = results[0];
       if (batchRes['success'] == true && batchRes['data'] is List) {
         _dealerBatches = List<Map<String, dynamic>>.from(batchRes['data']);
       }
 
-      // 2. Fetch stock requests
-      final reqRes = await _invService.getDealerStockRequests();
+      final reqRes = results[1];
       if (reqRes['success'] == true && reqRes['data'] is List) {
         _stockRequests = List<Map<String, dynamic>>.from(reqRes['data']);
       }
 
-      // 3. Fetch products
-      await _productRepository.getProducts();
       _products = ProductRepository.cachedProducts;
     } catch (e) {
       _error = 'Failed to load stock data: $e';
@@ -543,10 +547,27 @@ class _DealerStockScreenState extends State<DealerStockScreen>
         final allocations = (req['allocations'] as List?) ?? [];
 
         Color statusColor = const Color(0xFFF59E0B);
-        if (status == 'DISPATCHED' || status == 'PARTIALLY_DISPATCHED') statusColor = const Color(0xFF0284C7);
-        if (status == 'RECEIVED' || status == 'COMPLETED') statusColor = const Color(0xFF10B981);
-        if (status == 'APPROVED' || status == 'PREPARING') statusColor = const Color(0xFF7C3AED);
-        if (status == 'CANCELLED') statusColor = Colors.grey;
+        String statusLabel = status.replaceAll('_', ' ');
+        if (status == 'REQUESTED' || status == 'UNDER_REVIEW') {
+          statusLabel = 'PENDING';
+        } else if (status == 'APPROVED') {
+          statusColor = const Color(0xFF7C3AED);
+          statusLabel = 'ACCEPTED';
+        } else if (status == 'PREPARING' || status == 'PREPARED' || status == 'READY_FOR_DISPATCH') {
+          statusColor = const Color(0xFF7C3AED);
+        } else if (status == 'DISPATCHED' || status == 'PARTIALLY_DISPATCHED' || status == 'PARTIALLY_FULFILLED') {
+          statusColor = const Color(0xFF0284C7);
+          statusLabel = status == 'DISPATCHED' ? 'DISPATCHED' : status.replaceAll('_', ' ');
+        } else if (status == 'RECEIVED' || status == 'COMPLETED') {
+          statusColor = const Color(0xFF10B981);
+          statusLabel = 'DELIVERED';
+        } else if (status == 'REJECTED') {
+          statusColor = const Color(0xFFDC2626);
+          statusLabel = 'REJECTED';
+        } else if (status == 'CANCELLED') {
+          statusColor = Colors.grey;
+          statusLabel = 'CANCELLED';
+        }
 
         void openTracker() {
           Navigator.push(
@@ -594,7 +615,7 @@ class _DealerStockScreenState extends State<DealerStockScreen>
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        status,
+                        statusLabel,
                         style: TextStyle(
                           color: statusColor,
                           fontWeight: FontWeight.w800,
@@ -721,6 +742,103 @@ class _DealerStockScreenState extends State<DealerStockScreen>
                     },
                   ),
                 ),
+                if (req['is_urgent'] == true) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF7ED),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFFED7AA)),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.bolt_rounded, size: 15, color: Color(0xFFC2410C)),
+                        SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'URGENT PRIORITY DISPATCH',
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFC2410C)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                if (req['invoice_summary'] is Map) ...[
+                  const SizedBox(height: 8),
+                  Builder(
+                    builder: (_) {
+                      final inv = Map<String, dynamic>.from(req['invoice_summary'] as Map);
+                      final ps = (req['payment_status'] ?? inv['status'] ?? 'pending').toString().toUpperCase();
+                      final paid = double.tryParse((inv['amount_paid'] ?? 0).toString()) ?? 0.0;
+                      final bal = double.tryParse((inv['outstanding_balance'] ?? 0).toString()) ?? 0.0;
+                      return Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Text(
+                          'Payment: $ps • Paid: ₹${paid.toStringAsFixed(2)} • Balance: ₹${bal.toStringAsFixed(2)}',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+                if (req['can_cancel'] == true) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFDC2626),
+                        side: const BorderSide(color: Color(0xFFFCA5A5)),
+                        padding: const EdgeInsets.symmetric(vertical: 9),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      icon: const Icon(Icons.cancel_outlined, size: 16),
+                      label: const Text('Cancel Order', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                      onPressed: () async {
+                        final reqId = id is int ? id : int.tryParse('$id') ?? 0;
+                        if (reqId <= 0) return;
+                        final reason = await CancelOrderDialog.show(context, orderCode: reqNum);
+                        if (reason == null || !mounted) return;
+                        final res = await OrderService().cancelDealerStockRequest(
+                          requestId: reqId,
+                          reason: reason.toString(),
+                        );
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(res['message']?.toString() ?? 'Updated'),
+                            backgroundColor: res['success'] == true ? const Color(0xFF059669) : const Color(0xFFDC2626),
+                          ),
+                        );
+                        if (res['success'] == true) _loadAll();
+                      },
+                    ),
+                  ),
+                ] else if ((req['cancellation_locked_reason'] ?? '').toString().isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFFBEB),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFFDE68A)),
+                    ),
+                    child: Text(
+                      req['cancellation_locked_reason'].toString(),
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF92400E)),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -881,6 +999,7 @@ class _DealerStockScreenState extends State<DealerStockScreen>
     }
     final noteCtrl = TextEditingController();
     bool isSubmitting = false;
+    bool isUrgent = false;
 
     showDialog(
       context: context,
@@ -990,6 +1109,29 @@ class _DealerStockScreenState extends State<DealerStockScreen>
                       border: OutlineInputBorder(),
                     ),
                   ),
+                  const SizedBox(height: 8),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text('Urgent Order (Priority Dispatch)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                    subtitle: Text(
+                      isUrgent
+                          ? 'Priority central plant dispatch selected (no customer delivery fee)'
+                          : 'Mark this stock request for priority central plant dispatch',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: isUrgent ? const Color(0xFFC2410C) : const Color(0xFF64748B),
+                      ),
+                    ),
+                    value: isUrgent,
+                    onChanged: isSubmitting
+                        ? null
+                        : (val) {
+                            setDlgState(() {
+                              isUrgent = val;
+                            });
+                          },
+                  ),
                 ],
               ),
             ),
@@ -1075,6 +1217,7 @@ class _DealerStockScreenState extends State<DealerStockScreen>
                         final res = await _invService.createDealerStockRequest({
                           'items': items,
                           'notes': noteCtrl.text.trim(),
+                          'is_urgent': isUrgent,
                         });
                         setDlgState(() => isSubmitting = false);
 

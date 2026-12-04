@@ -606,6 +606,7 @@ def record_payment_transaction(invoice_id, amount_paid, payment_method='UPI', re
     invoice.save(update_fields=['amount_paid', 'status'])
 
     # Synchronize linked Order payment_status if present
+    old_ps = invoice.order.payment_status if invoice.order else 'pending'
     if invoice.order:
         order = invoice.order
         if invoice.status == 'PAID':
@@ -613,6 +614,24 @@ def record_payment_transaction(invoice_id, amount_paid, payment_method='UPI', re
         elif invoice.status == 'PARTIALLY_PAID':
             order.payment_status = 'partial'
         order.save(update_fields=['payment_status', 'updated_at'])
+
+    try:
+        from billing.payment_lifecycle_services import log_payment_status_history
+        new_ps = 'paid' if invoice.status == 'PAID' else ('partial' if invoice.status == 'PARTIALLY_PAID' else 'pending')
+        log_payment_status_history(
+            order=invoice.order,
+            invoice=invoice,
+            stock_request=invoice.stock_request,
+            transaction_obj=txn,
+            old_status=old_ps,
+            new_status=new_ps,
+            amount=amount_paid_dec,
+            remaining_balance=invoice.outstanding_balance,
+            changed_by=actor,
+            notes=formatted_notes or f"Recorded ₹{amount_paid_dec} ({clean_method}).",
+        )
+    except Exception:
+        pass
 
     # If this is a dealer purchase invoice, update DealerCreditProfile
     if invoice.invoice_type == 'DEALER_PURCHASE_INVOICE':

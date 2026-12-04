@@ -115,6 +115,10 @@ class InventoryRepository {
     return await _inventoryService.updateBatchCustomPricing(batchId, payload);
   }
 
+  Future<Map<String, dynamic>> getDealerStockRequestStatusTimeline(int requestId) async {
+    return await _inventoryService.getDealerStockRequestStatusTimeline(requestId);
+  }
+
   Future<Map<String, dynamic>> updateDealerStockRequestStatus(
     int requestId,
     String newStatus, {

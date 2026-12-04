@@ -38,6 +38,7 @@ export default function PlantStock() {
   // Data States
   const [batches, setBatches] = useState([]);
   const [stockRequests, setStockRequests] = useState([]);
+  const [reqUrgentFilter, setReqUrgentFilter] = useState('ALL');
   const [rawMaterials, setRawMaterials] = useState([]);
   const [products, setProducts] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -853,6 +854,19 @@ export default function PlantStock() {
           )}
 
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm overflow-hidden">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-700">Franchise Central Plant Stock Requests</div>
+              <select
+                value={reqUrgentFilter}
+                onChange={(e) => setReqUrgentFilter(e.target.value)}
+                aria-label="Stock Request Priority Filter"
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-700 focus:border-sky-500 focus:outline-none"
+              >
+                <option value="ALL">All Requests</option>
+                <option value="URGENT">Urgent Priority Only</option>
+                <option value="NORMAL">Normal Requests Only</option>
+              </select>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-100 text-slate-500 font-semibold uppercase">
@@ -867,19 +881,36 @@ export default function PlantStock() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {stockRequests.length === 0 ? (
+                  {stockRequests.filter((r) => {
+                    if (reqUrgentFilter === 'URGENT') return Boolean(r.is_urgent);
+                    if (reqUrgentFilter === 'NORMAL') return !r.is_urgent;
+                    return true;
+                  }).length === 0 ? (
                     <tr>
                       <td colSpan="7" className="py-12 text-center text-slate-400">No dealer stock requests found.</td>
                     </tr>
                   ) : (
-                    stockRequests.map((req) => {
+                    stockRequests.filter((r) => {
+                      if (reqUrgentFilter === 'URGENT') return Boolean(r.is_urgent);
+                      if (reqUrgentFilter === 'NORMAL') return !r.is_urgent;
+                      return true;
+                    }).map((req) => {
                       const statusStr = (req.status || 'PENDING').toUpperCase();
                       const isActionable = !['DELIVERED', 'RECEIVED', 'COMPLETED', 'CANCELLED', 'REJECTED'].includes(statusStr);
                       const qtyDisplay = req.requested_quantity ?? req.quantity_requested ?? req.quantity ?? 0;
 
                       return (
-                        <tr key={req.id} className="hover:bg-slate-50/80 transition-colors">
-                          <td className="py-3.5 font-mono font-bold text-sky-600">{req.request_number || `#${req.id}`}</td>
+                        <tr key={req.id} className={`hover:bg-slate-50/80 transition-colors ${req.is_urgent ? 'bg-amber-50/40' : ''}`}>
+                          <td className="py-3.5 font-mono font-bold text-sky-600">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span>{req.request_number || `#${req.id}`}</span>
+                              {req.is_urgent && (
+                                <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-extrabold text-amber-800 uppercase">
+                                  Urgent Priority
+                                </span>
+                              )}
+                            </div>
+                          </td>
                           <td className="py-3.5 font-bold text-slate-900">{req.dealer_name || req.franchise_name || `Dealer #${req.dealer}`}</td>
                           <td className="py-3.5 text-slate-700">{req.product_name || `Product #${req.product}`}</td>
                           <td className="py-3.5 font-bold text-slate-900">{qtyDisplay} units</td>
@@ -1050,10 +1081,10 @@ export default function PlantStock() {
                         <td className="py-3.5">
                           <span
                             className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold ${stock <= 0
-                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                                : isLow
-                                  ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                                  : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                              : isLow
+                                ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                               }`}
                           >
                             {stock <= 0 ? 'OUT OF STOCK' : isLow ? 'LOW STOCK' : 'IN STOCK'}

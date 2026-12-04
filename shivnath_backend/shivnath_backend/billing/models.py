@@ -322,11 +322,20 @@ class PaymentTransaction(models.Model):
         ('CREDIT_ADJUSTMENT', 'Credit / Ledger Adjustment'),
     ]
 
+    TRANSACTION_TYPE_CHOICES = [
+        ('PAYMENT', 'Payment'),
+        ('REFUND', 'Refund / Reversal'),
+    ]
+
     STATUS_CHOICES = [
+        ('INITIATED', 'Initiated'),
         ('SUCCESS', 'Success'),
         ('PENDING', 'Pending Verification'),
         ('REJECTED', 'Rejected'),
         ('FAILED', 'Failed'),
+        ('REFUND_INITIATED', 'Refund Initiated'),
+        ('PARTIALLY_REFUNDED', 'Partially Refunded'),
+        ('REFUNDED', 'Refunded'),
     ]
 
     transaction_number = models.CharField(
@@ -388,6 +397,30 @@ class PaymentTransaction(models.Model):
         blank=True,
         on_delete=models.SET_NULL,
         related_name='recorded_payments'
+    )
+    transaction_type = models.CharField(
+        max_length=20,
+        choices=TRANSACTION_TYPE_CHOICES,
+        default='PAYMENT',
+        db_index=True,
+    )
+    refund_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    refund_reason = models.TextField(blank=True, default='')
+    refunded_at = models.DateTimeField(null=True, blank=True)
+    refund_reference = models.CharField(max_length=120, blank=True, default='')
+    parent_transaction = models.ForeignKey(
+        'self',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='refund_transactions',
+    )
+    idempotency_key = models.CharField(
+        max_length=120,
+        unique=True,
+        null=True,
+        blank=True,
+        db_index=True,
     )
     notes = models.TextField(blank=True, default='')
     payment_date = models.DateTimeField(auto_now_add=True)
@@ -520,4 +553,137 @@ class FranchiseCreditLimitAudit(models.Model):
 
     class Meta:
         ordering = ['-changed_at']
+
+
+class UrgentDeliveryConfig(models.Model):
+    """Admin-configurable urgent delivery pricing using customer's registered GPS as reference."""
+    PRICING_METHOD_CHOICES = [
+        ('SLAB', 'Distance Slabs'),
+        ('FIXED', 'Fixed Charge'),
+        ('BASE_PLUS_PER_KM', 'Base + Per-KM Charge'),
+    ]
+
+    is_enabled = models.BooleanField(default=True)
+    pricing_method = models.CharField(max_length=30, choices=PRICING_METHOD_CHOICES, default='SLAB')
+    fixed_charge = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal('50.00'))
+    base_charge = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal('50.00'))
+    per_km_charge = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal('15.00'))
+    min_charge = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal('50.00'))
+    max_charge = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal('500.00'))
+    max_urgent_radius_km = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal('50.00'))
+    min_order_amount = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
+    currency = models.CharField(max_length=10, default='INR')
+    allowed_for_customers = models.BooleanField(default=True)
+    allowed_for_franchises = models.BooleanField(default=True)
+    distance_method = models.CharField(max_length=30, default='HAVERSINE')
+    reference_rule = models.CharField(max_length=50, default='CUSTOMER_REGISTERED_GPS')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    @classmethod
+    def get_active(cls):
+        obj = cls.objects.first()
+        if not obj:
+            obj = cls.objects.create()
+        if not obj.slabs.exists():
+            defaults = [
+                (Decimal('0.00'), Decimal('1.00'), Decimal('50.00'), 1, '0–1 km'),
+                (Decimal('1.00'), Decimal('3.00'), Decimal('70.00'), 2, 'Above 1–3 km'),
+                (Decimal('3.00'), Decimal('5.00'), Decimal('100.00'), 3, 'Above 3–5 km'),
+                (Decimal('5.00'), Decimal('10.00'), Decimal('130.00'), 4, 'Above 5–10 km'),
+                (Decimal('10.00'), Decimal('20.00'), Decimal('160.00'), 5, 'Above 10–20 km'),
+                (Decimal('20.00'), Decimal('50.00'), Decimal('200.00'), 6, 'Above 20–50 km'),
+            ]
+            for mn, mx, chg, order, desc in defaults:
+                UrgentDeliverySlab.objects.create(
+                    config=obj,
+                    min_distance_km=mn,
+                    max_distance_km=mx,
+                    charge_amount=chg,
+                    sort_order=order,
+                    description=desc,
+                    is_active=True,
+                )
+        return obj
+
+
+class UrgentDeliverySlab(models.Model):
+    """Distance-based pricing slab for Urgent Delivery."""
+    config = models.ForeignKey(UrgentDeliveryConfig, on_delete=models.CASCADE, related_name='slabs')
+    min_distance_km = models.DecimalField(max_digits=7, decimal_places=2)
+    max_distance_km = models.DecimalField(max_digits=7, decimal_places=2)
+    charge_amount = models.DecimalField(max_digits=8, decimal_places=2)
+    is_active = models.BooleanField(default=True)
+    sort_order = models.PositiveIntegerField(default=0)
+    description = models.CharField(max_length=200, blank=True, default='')
+
+    class Meta:
+        ordering = ['sort_order', 'min_distance_km', 'id']
+
+    def __str__(self):
+        return f"{self.min_distance_km}–{self.max_distance_km} km: ₹{self.charge_amount}"
+
+
+class UrgentDeliveryConfigAuditLog(models.Model):
+    """Audit trail of admin changes to urgent delivery configuration and slabs."""
+    changed_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='urgent_config_audits')
+    action = models.CharField(max_length=80)
+    details = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+
+class PaymentStatusHistory(models.Model):
+    """Separate immutable audit timeline for payment & refund status changes."""
+    order = models.ForeignKey(
+        'orders.Order',
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name='payment_status_history',
+    )
+    invoice = models.ForeignKey(
+        Invoice,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name='payment_status_history',
+    )
+    stock_request = models.ForeignKey(
+        'inventory.DealerStockRequest',
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name='payment_status_history',
+    )
+    transaction = models.ForeignKey(
+        PaymentTransaction,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='status_history',
+    )
+    old_status = models.CharField(max_length=40, blank=True, default='')
+    new_status = models.CharField(max_length=40)
+    amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    remaining_balance = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'))
+    changed_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='payment_status_changes',
+    )
+    notes = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at', 'id']
+        verbose_name = 'Payment Status History'
+        verbose_name_plural = 'Payment Status Histories'
+
+    def __str__(self):
+        target = self.order.order_code if self.order else (self.invoice.invoice_number if self.invoice else 'Payment')
+        return f"{target}: {self.old_status} -> {self.new_status}"
 

@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import (
     OrderListCreateView,
+    OrderQRLookupView,
     OrderDetailView,
     OrderStatusUpdateView,
     OrderHoldView,
@@ -18,6 +19,8 @@ from .views import (
     RazorpayReconcilePaymentAPIView,
     RazorpayStatusAPIView,
     OrderLifecycleRepairView,
+    OrderCancelView,
+    OrderRefundView,
     CustomBrandedOrderRequestView,
     CustomOrderQuotationManageView,
     CustomOrderQuotationActionView,
@@ -51,7 +54,10 @@ urlpatterns = [
     path('razorpay/webhook/', RazorpayWebhookAPIView.as_view(), name='razorpay-webhook'),
     path('razorpay/reconcile/', RazorpayReconcilePaymentAPIView.as_view(), name='razorpay-reconcile'),
     path('repair-lifecycle/', OrderLifecycleRepairView.as_view(), name='repair-order-lifecycle'),
+    path('qr/<str:qr_token>/', OrderQRLookupView.as_view(), name='order-qr-lookup'),
     path('<int:pk>/', OrderDetailView.as_view()),
+    path('<int:pk>/cancel/', OrderCancelView.as_view(), name='order-cancel'),
+    path('<int:pk>/refund/', OrderRefundView.as_view(), name='order-refund'),
     path('<int:pk>/status/', OrderStatusUpdateView.as_view()),
     path('<int:pk>/hold/', OrderHoldView.as_view(), name='order-hold'),
     path('<int:pk>/resume/', OrderResumeView.as_view(), name='order-resume'),
@@ -69,4 +75,4 @@ urlpatterns = [
     path('wallet/redeem/', WalletRedeemPointsAPIView.as_view(), name='wallet-redeem-points'),
     path('wallet/settings/', WalletSettingsAPIView.as_view(), name='wallet-settings'),
     path('wallet/reconcile/', AdminWalletReconciliationAPIView.as_view(), name='wallet-reconcile'),
-]
+]

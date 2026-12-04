@@ -1,6 +1,12 @@
 from django.urls import path
 from .privacy_and_deletion_views import AccountDeletionAPIView
 from .realtime_views import AdminAuditLogListView
+from .auth_qr_views import (
+    MobileOTPRequestView,
+    MobileOTPVerifyView,
+    GoogleAuthView,
+)
+from .app_link_views import AppQRConfigAPIView
 
 from .views import (
     CustomerRegisterView,
@@ -203,6 +209,10 @@ urlpatterns = [
         LoginView.as_view(),
         name='login'
     ),
+    path('otp/request/', MobileOTPRequestView.as_view(), name='mobile-otp-request'),
+    path('otp/verify/', MobileOTPVerifyView.as_view(), name='mobile-otp-verify'),
+    path('google/', GoogleAuthView.as_view(), name='google-auth'),
+    path('app-qr-config/', AppQRConfigAPIView.as_view(), name='app-qr-config'),
     path(
         'forgot-password/',
         ForgotPasswordView.as_view(),

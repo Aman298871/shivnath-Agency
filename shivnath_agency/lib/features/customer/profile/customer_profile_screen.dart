@@ -1433,12 +1433,13 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                 const SizedBox(height: 24),
 
                 // Guest Support & Information Cards
-                Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white,
+                Material(
+                  color: Colors.white,
+                  shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                    side: const BorderSide(color: Color(0xFFE2E8F0)),
                   ),
+                  clipBehavior: Clip.antiAlias,
                   child: Column(
                     children: [
                       ListTile(
@@ -1619,7 +1620,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                               ),
                             ),
                             const SizedBox(height: 14),
-                            _buildServiceTerritoryCard(),
                           ],
                         ),
                       ),
@@ -1792,7 +1792,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
           ),
         ),
         const SizedBox(height: 14),
-        _buildServiceTerritoryCard(),
         if (_unreadNotificationsCount > 0) ...[
           const SizedBox(height: 12),
           InkWell(

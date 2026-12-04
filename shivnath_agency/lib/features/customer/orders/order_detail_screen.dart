@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../core/repositories/app_repositories.dart';
+import '../../../core/services/OrderService.dart';
 import '../../../core/services/session_service.dart';
 import '../../../core/theme/brand_colors.dart';
 import '../../../core/widgets/app_components.dart';
@@ -267,10 +268,42 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                           _buildItemsCard(),
                           const SizedBox(height: 16),
                           _buildPriceSummaryCard(),
+                          if (_order?['is_urgent'] == true) ...[
+                            const SizedBox(height: 12),
+                            Card(
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                side: const BorderSide(color: Color(0xFFFED7AA)),
+                              ),
+                              color: const Color(0xFFFFF7ED),
+                              child: Padding(
+                                padding: const EdgeInsets.all(14),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.bolt_rounded, color: Color(0xFFEA580C), size: 22),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        'URGENT ORDER • Fee: ₹${(double.tryParse((_order?['urgent_delivery_fee'] ?? 0).toString()) ?? 0.0).toStringAsFixed(2)}'
+                                        '${_order?['urgent_distance_km'] != null ? ' • ${_order?['urgent_distance_km']} km' : ''}'
+                                        '${(_order?['urgent_slab_label'] ?? '').toString().isNotEmpty ? ' • ${_order?['urgent_slab_label']}' : ''}',
+                                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF9A3412)),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 16),
+                          _buildCustomerCancellationCard(),
                           const SizedBox(height: 16),
                           _buildPaymentHelpAndContactCard(),
                           const SizedBox(height: 16),
                           _buildTimelineCard(),
+                          const SizedBox(height: 16),
+                          _buildPaymentHistoryCard(),
                           const SizedBox(height: 24),
                         ],
                       ),
@@ -395,7 +428,22 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                     ),
                     onPressed: (_updatingStatus || dbId == null) ? null : () => _performStatusUpdate(dbId, 'Dispatch'),
                   ),
-                if (lower.contains('dispatch'))
+                if (lower.contains('dispatch') && !lower.contains('out_for_delivery'))
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0284C7),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    ),
+                    icon: const Icon(Icons.delivery_dining_rounded, size: 18),
+                    label: const Text(
+                      'OUT FOR DELIVERY',
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                    ),
+                    onPressed: (_updatingStatus || dbId == null) ? null : () => _performStatusUpdate(dbId, 'out_for_delivery'),
+                  ),
+                if (lower.contains('dispatch') || lower.contains('out_for_delivery'))
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF16A34A),
@@ -639,35 +687,41 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
             const Divider(height: 28),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Grand Total',
-                      style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      amount,
-                      style: const TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w900,
-                        color: BrandColors.redDark,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Grand Total',
+                        style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 2),
+                      Text(
+                        amount,
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                          color: BrandColors.redDark,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    const Text(
-                      'Payment Status',
-                      style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-                    ),
-                    const SizedBox(height: 2),
-                    AppStatusBadge.payment(_order?['payment_status']?.toString() ?? _order?['payment']?.toString() ?? 'Pending'),
-                  ],
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      const Text(
+                        'Payment Status',
+                        style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                      ),
+                      const SizedBox(height: 2),
+                      AppStatusBadge.payment(_order?['payment_status']?.toString() ?? _order?['payment']?.toString() ?? 'Pending'),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -934,12 +988,14 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                   size: 22,
                 ),
                 const SizedBox(width: 8),
-                const Text(
-                  'Fulfillment Details',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 15,
-                    color: Color(0xFF0F172A),
+                const Expanded(
+                  child: Text(
+                    'Fulfillment Details',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 15,
+                      color: Color(0xFF0F172A),
+                    ),
                   ),
                 ),
               ],
@@ -1987,6 +2043,258 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                 ],
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCustomerCancellationCard() {
+    if (_isAdminOrStaff) return const SizedBox.shrink();
+    final rawStatus = (_order?['raw_status'] ?? _order?['status'] ?? '').toString().toLowerCase();
+    if (rawStatus.contains('cancel') || rawStatus.contains('reject')) {
+      final cancelReason = (_order?['cancellation_reason'] ?? '').toString().trim();
+      if (cancelReason.isEmpty) return const SizedBox.shrink();
+      return Card(
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Color(0xFFFECACA)),
+        ),
+        color: const Color(0xFFFEF2F2),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              const Icon(Icons.info_outline_rounded, color: Color(0xFFDC2626), size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Cancellation Reason: $cancelReason',
+                  style: const TextStyle(fontSize: 13, color: Color(0xFF991B1B), fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final bool canCancel = _order?['can_cancel'] == true ||
+        (!rawStatus.contains('dispatch') &&
+            !rawStatus.contains('out_for_delivery') &&
+            !rawStatus.contains('deliver'));
+
+    if (!canCancel) {
+      final lockedMsg = (_order?['cancellation_locked_reason'] ?? '').toString().trim();
+      return Card(
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Color(0xFFFDE68A)),
+        ),
+        color: const Color(0xFFFFFBEB),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              const Icon(Icons.local_shipping_outlined, color: Color(0xFFD97706), size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  lockedMsg.isNotEmpty
+                      ? lockedMsg
+                      : 'Your order has already been dispatched and can no longer be cancelled.',
+                  style: const TextStyle(fontSize: 13, color: Color(0xFF92400E), fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final dbId = _resolvedDbId;
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: Color(0xFFFECACA)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Need to cancel? Available before dispatch.',
+                style: TextStyle(fontSize: 13, color: Color(0xFF475569), fontWeight: FontWeight.w500),
+              ),
+            ),
+            const SizedBox(width: 12),
+            OutlinedButton.icon(
+              onPressed: (_updatingStatus || dbId == null)
+                  ? null
+                  : () async {
+                      final result = await CancelOrderDialog.show(
+                        context,
+                        orderCode: _order?['orderId']?.toString() ?? 'Order',
+                      );
+                      if (result == null || !mounted) return;
+                      setState(() => _updatingStatus = true);
+                      final res = await OrderService().cancelOrder(
+                        orderId: dbId,
+                        reason: result.toString(),
+                      );
+                      if (!mounted) return;
+                      setState(() => _updatingStatus = false);
+                      if (res['success'] == true) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(res['message']?.toString() ?? 'Order cancelled.'),
+                            backgroundColor: const Color(0xFF059669),
+                          ),
+                        );
+                        _fetchLatestOrder();
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(res['message']?.toString() ?? 'Could not cancel order.'),
+                            backgroundColor: const Color(0xFFDC2626),
+                          ),
+                        );
+                      }
+                    },
+              icon: const Icon(Icons.cancel_outlined, size: 18, color: Color(0xFFDC2626)),
+              label: const Text('Cancel Order', style: TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w700)),
+              style: OutlinedButton.styleFrom(
+                side: const BorderSide(color: Color(0xFFFCA5A5)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPaymentHistoryCard() {
+    final rawTxns = _order?['payment_transactions'] ?? _order?['raw']?['payment_transactions'] ?? [];
+    final rawPh = _order?['payment_status_history'] ?? _order?['raw']?['payment_status_history'] ?? [];
+    final List<Map<String, dynamic>> txns = rawTxns is List
+        ? rawTxns.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+        : [];
+    final List<Map<String, dynamic>> ph = rawPh is List
+        ? rawPh.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+        : [];
+
+    final paidAmt = double.tryParse(_order?['amount_paid']?.toString() ?? '0') ?? 0.0;
+    final remBal = double.tryParse(_order?['outstanding_balance']?.toString() ?? '0') ?? 0.0;
+    final refundedAmt = double.tryParse(_order?['total_refunded']?.toString() ?? '0') ?? 0.0;
+
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: Color(0xFFE2E8F0)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Payment & Refund History',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Color(0xFF0F172A)),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                Chip(
+                  label: Text('Paid: ₹${paidAmt.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  backgroundColor: const Color(0xFFECFDF5),
+                ),
+                Chip(
+                  label: Text('Balance: ₹${remBal.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  backgroundColor: const Color(0xFFFFFBEB),
+                ),
+                if (refundedAmt > 0)
+                  Chip(
+                    label: Text('Refunded: ₹${refundedAmt.toStringAsFixed(2)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                    backgroundColor: const Color(0xFFFEF2F2),
+                  ),
+              ],
+            ),
+            if (txns.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              const Text('Transactions', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF334155))),
+              const SizedBox(height: 6),
+              ...txns.map((t) {
+                final isRefund = (t['transaction_type'] ?? '') == 'REFUND';
+                final amt = isRefund ? (t['refund_amount'] ?? 0) : (t['amount_paid'] ?? 0);
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${t['transaction_number'] ?? ''} • ${t['payment_method'] ?? ''}',
+                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                              ),
+                              if ((t['reference_number'] ?? '').toString().isNotEmpty)
+                                Text('Ref: ${t['reference_number']}', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                              if ((t['notes'] ?? '').toString().isNotEmpty)
+                                Text(t['notes'].toString(), style: const TextStyle(fontSize: 11, color: Color(0xFF475569))),
+                            ],
+                          ),
+                        ),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              '${isRefund ? '-' : ''}₹${double.tryParse(amt.toString())?.toStringAsFixed(2) ?? amt}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13,
+                                color: isRefund ? const Color(0xFFDC2626) : const Color(0xFF059669),
+                              ),
+                            ),
+                            Text(
+                              (t['payment_status'] ?? '').toString(),
+                              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+            ],
+            if (ph.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              const Text('Payment Status Timeline', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF334155))),
+              const SizedBox(height: 6),
+              ...ph.map((h) => Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(
+                      '• ${h['new_status']} — ₹${double.tryParse((h['amount'] ?? 0).toString())?.toStringAsFixed(2) ?? '0.00'} (${h['notes'] ?? ''})',
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
+                    ),
+                  )),
+            ],
           ],
         ),
       ),

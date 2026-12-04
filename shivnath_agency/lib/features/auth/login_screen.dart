@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/providers/auth_provider.dart';
+import '../../core/repositories/auth_repository.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/services/session_service.dart';
 import '../../core/theme/brand_colors.dart';
@@ -27,7 +29,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
   bool obscurePassword = true;
   bool isLoading = false;
-  String role = '';
+  String role = AppConstants.customerRole;
+  String? _loginError;
 
   @override
   void didChangeDependencies() {
@@ -66,42 +69,42 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     if (role.isEmpty) {
-      _showMessage('Please select an account type first.');
-      return;
+      role = AppConstants.customerRole;
     }
 
     setState(() {
       isLoading = true;
+      _loginError = null;
     });
 
-    final email = emailController.text.trim();
-    final password = passwordController.text;
-
-    final authProvider = context.read<AuthProvider>();
-    final result = await authProvider.login(
-      email: email,
-      password: password,
-      role: role,
-    );
-
-    if (!mounted) return;
-
-    if (result['success'] != true) {
-      setState(() {
-        isLoading = false;
-      });
-      _showMessage(result['message']?.toString() ?? 'Login failed.');
-      return;
-    }
-
     try {
+      final email = emailController.text.trim();
+      final password = passwordController.text;
+
+      final authProvider = context.read<AuthProvider>();
+      final result = await authProvider.login(
+        email: email,
+        password: password,
+        role: role,
+      );
+
+      if (!mounted) return;
+
+      if (result['success'] != true) {
+        final msg = result['message']?.toString() ?? 'Invalid email or password.';
+        setState(() => _loginError = msg);
+        _showMessage(msg);
+        return;
+      }
+
       final rawData = result['data'];
       final Map<String, dynamic> response = (rawData is Map)
           ? Map<String, dynamic>.from(rawData)
           : <String, dynamic>{};
 
-      final accessToken = response['access']?.toString() ?? '';
-      final refreshToken = response['refresh']?.toString() ?? '';
+      final tokensMap = response['tokens'] is Map ? Map<String, dynamic>.from(response['tokens'] as Map) : null;
+      final accessToken = (response['access'] ?? response['token'] ?? tokensMap?['access'] ?? '').toString();
+      final refreshToken = (response['refresh'] ?? tokensMap?['refresh'] ?? accessToken).toString();
       final rawUser = response['user'];
 
       final Map<String, dynamic> userJson = rawUser is Map
@@ -114,7 +117,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
       final user = UserModel.fromJson(userJson);
 
-      // Flexible role validation supporting super_admin, admin, sales_executive
       bool hasAccess = false;
       if (role.isEmpty) {
         hasAccess = true;
@@ -129,16 +131,12 @@ class _LoginScreenState extends State<LoginScreen> {
       }
 
       if (!hasAccess) {
-        setState(() {
-          isLoading = false;
-        });
-        _showMessage(
-          'This account is registered as ${user.roleDisplay}. Please log in using the correct portal.',
-        );
+        final msg = 'This account is registered as ${user.roleDisplay}. Please log in using the correct portal.';
+        setState(() => _loginError = msg);
+        _showMessage(msg);
         return;
       }
 
-      // Save JWT & User Session
       await _sessionService.saveTokens(
         accessToken: accessToken,
         refreshToken: refreshToken.isNotEmpty ? refreshToken : accessToken,
@@ -146,17 +144,12 @@ class _LoginScreenState extends State<LoginScreen> {
       await _sessionService.saveUser(user);
       await _sessionService.saveRole(user.role);
 
-      // Non-blocking background FCM token registration (decoupled from login latency)
       NotificationService().registerDeviceTokenWithBackend(force: true).catchError((fcmErr) {
         debugPrint('FCM token registration warning: $fcmErr');
         return false;
       });
 
       if (!mounted) return;
-
-      setState(() {
-        isLoading = false;
-      });
 
       if (user.mustChangePassword) {
         ChangePasswordDialog.show(
@@ -170,10 +163,15 @@ class _LoginScreenState extends State<LoginScreen> {
       _openDashboard(user.role);
     } catch (e) {
       debugPrint('Login processing error: $e');
-      setState(() {
-        isLoading = false;
-      });
-      _showMessage('Login error: ${e.toString().replaceAll("Exception: ", "")}');
+      final msg = e.toString().replaceAll('Exception: ', '').trim();
+      if (mounted) {
+        setState(() => _loginError = msg.isNotEmpty ? msg : 'Unable to sign in. Please try again.');
+        _showMessage(_loginError!);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => isLoading = false);
+      }
     }
   }
 
@@ -214,6 +212,252 @@ class _LoginScreenState extends State<LoginScreen> {
 
   void _openCustomerRegistration() {
     Navigator.pushNamed(context, AppRoutes.customerRegister);
+  }
+
+  Future<void> _completeSocialOrOtpLogin(Map<String, dynamic> data) async {
+    final access = data['access']?.toString() ?? '';
+    final refresh = data['refresh']?.toString() ?? '';
+    final userMap = (data['user'] is Map<String, dynamic>) ? data['user'] as Map<String, dynamic> : <String, dynamic>{};
+    await _sessionService.saveTokens(accessToken: access, refreshToken: refresh);
+    await _sessionService.saveRole(AppConstants.customerRole);
+    final userModel = UserModel.fromJson(userMap);
+    await _sessionService.saveUser(userModel);
+    if (!mounted) return;
+    await context.read<AuthProvider>().initialize();
+    if (!mounted) return;
+    _openDashboard(AppConstants.customerRole);
+  }
+
+  Future<void> _loginWithGoogle() async {
+    setState(() {
+      isLoading = true;
+      _loginError = null;
+    });
+    try {
+      final googleSignIn = GoogleSignIn(
+        scopes: ['email', 'profile'],
+        serverClientId: AppConstants.googleWebClientId,
+      );
+      final account = await googleSignIn.signIn();
+      if (account == null) {
+        return; // User cancelled
+      }
+      final auth = await account.authentication;
+      final idToken = auth.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        const msg = 'Google Sign-In did not return an ID token. Configure your Web & Android OAuth Client IDs (SHA-1) in Google Cloud Console.';
+        if (mounted) setState(() => _loginError = msg);
+        _showMessage(msg);
+        return;
+      }
+      final res = await AuthRepository().loginWithGoogle(idToken: idToken);
+      if (!mounted) return;
+      if (res['success'] == true && res['data'] is Map<String, dynamic>) {
+        await _completeSocialOrOtpLogin(res['data'] as Map<String, dynamic>);
+      } else {
+        final msg = res['message']?.toString() ?? 'Google authentication failed.';
+        setState(() => _loginError = msg);
+        _showMessage(msg);
+      }
+    } catch (e) {
+      final raw = e.toString();
+      final msg = raw.contains('ApiException: 10') || raw.contains('sign_in_failed')
+          ? 'Google Sign-In is not configured for this build signing certificate (SHA-1 / OAuth Client ID).'
+          : 'Google Sign-In failed. Please try again.';
+      if (mounted) {
+        setState(() => _loginError = msg);
+        _showMessage(msg);
+      }
+    } finally {
+      if (mounted) setState(() => isLoading = false);
+    }
+  }
+
+  Future<void> _openMobileOtpSheet() async {
+    final phoneCtrl = TextEditingController();
+    final otpCtrl = TextEditingController();
+    bool otpSent = false;
+    bool busy = false;
+    String? err;
+    String? infoMsg;
+    int cooldown = 0;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          void startCooldown() {
+            cooldown = 60;
+            Future.doWhile(() async {
+              await Future.delayed(const Duration(seconds: 1));
+              if (!ctx.mounted || cooldown <= 0) return false;
+              setModalState(() => cooldown -= 1);
+              return cooldown > 0;
+            });
+          }
+
+          Future<void> sendOtp() async {
+            final cleanPhone = phoneCtrl.text.replaceAll(RegExp(r'[\s\-\+]'), '');
+            if (!RegExp(r'^[6-9][0-9]{9}$').hasMatch(cleanPhone)) {
+              setModalState(() => err = 'Enter a valid 10-digit Indian mobile number.');
+              return;
+            }
+            setModalState(() {
+              busy = true;
+              err = null;
+              infoMsg = null;
+            });
+            try {
+              final r = await AuthRepository().requestMobileOtp(phone: cleanPhone);
+              if (!ctx.mounted) return;
+              if (r['success'] == true) {
+                setModalState(() {
+                  otpSent = true;
+                  infoMsg = r['message']?.toString() ?? 'OTP sent to $cleanPhone.';
+                });
+                startCooldown();
+              } else {
+                setModalState(() => err = r['message']?.toString() ?? 'Failed to send OTP.');
+              }
+            } catch (_) {
+              if (ctx.mounted) setModalState(() => err = 'Network error while requesting OTP.');
+            } finally {
+              if (ctx.mounted) setModalState(() => busy = false);
+            }
+          }
+
+          return Padding(
+            padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(color: const Color(0xFFCBD5E1), borderRadius: BorderRadius.circular(2)),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text('Mobile OTP Sign In', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: BrandColors.textPrimary)),
+                  const SizedBox(height: 4),
+                  const Text('Enter your 10-digit mobile number to receive a one-time passcode.', style: TextStyle(fontSize: 13, color: BrandColors.textSecondary)),
+                  const SizedBox(height: 14),
+                  if (err != null) ...[
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(color: const Color(0xFFFEF2F2), borderRadius: BorderRadius.circular(12)),
+                      child: Text(err!, style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12, fontWeight: FontWeight.w600)),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  if (infoMsg != null) ...[
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(color: const Color(0xFFF0F9FF), borderRadius: BorderRadius.circular(12)),
+                      child: Text(infoMsg!, style: const TextStyle(color: Color(0xFF0369A1), fontSize: 12, fontWeight: FontWeight.w600)),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  TextField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    maxLength: 10,
+                    enabled: !otpSent && !busy,
+                    decoration: InputDecoration(
+                      labelText: '10-digit Mobile Number',
+                      counterText: '',
+                      filled: true,
+                      fillColor: const Color(0xFFF8FAFC),
+                      prefixIcon: const Icon(Icons.phone_android_rounded),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                    ),
+                  ),
+                  if (otpSent) ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: otpCtrl,
+                      keyboardType: TextInputType.number,
+                      maxLength: 6,
+                      decoration: InputDecoration(
+                        labelText: 'Enter 6-digit OTP',
+                        counterText: '',
+                        filled: true,
+                        fillColor: const Color(0xFFF8FAFC),
+                        prefixIcon: const Icon(Icons.sms_outlined),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: (busy || cooldown > 0) ? null : sendOtp,
+                        child: Text(cooldown > 0 ? 'Resend OTP in ${cooldown}s' : 'Resend OTP'),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    height: 50,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: BrandColors.primaryBlue,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
+                      onPressed: busy
+                          ? null
+                          : () async {
+                              if (!otpSent) {
+                                await sendOtp();
+                                return;
+                              }
+                              final otp = otpCtrl.text.trim();
+                              if (otp.length < 4) {
+                                setModalState(() => err = 'Enter the 6-digit OTP sent to your mobile.');
+                                return;
+                              }
+                              setModalState(() {
+                                busy = true;
+                                err = null;
+                              });
+                              try {
+                                final r = await AuthRepository().verifyMobileOtp(
+                                  phone: phoneCtrl.text.replaceAll(RegExp(r'[\s\-\+]'), ''),
+                                  otp: otp,
+                                );
+                                if (!ctx.mounted) return;
+                                if (r['success'] == true && r['data'] is Map<String, dynamic>) {
+                                  Navigator.of(ctx).pop();
+                                  await _completeSocialOrOtpLogin(r['data'] as Map<String, dynamic>);
+                                } else {
+                                  setModalState(() => err = r['message']?.toString() ?? 'Invalid or expired OTP.');
+                                }
+                              } catch (_) {
+                                if (ctx.mounted) setModalState(() => err = 'Network error while verifying OTP.');
+                              } finally {
+                                if (ctx.mounted) setModalState(() => busy = false);
+                              }
+                            },
+                      child: Text(
+                        busy ? 'Please wait...' : (otpSent ? 'Verify & Sign In' : 'Send OTP'),
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   void _openFranchiseRegistration() {
@@ -266,7 +510,15 @@ class _LoginScreenState extends State<LoginScreen> {
         actions: const [
           Padding(
             padding: EdgeInsets.only(right: 14.0),
-            child: ShivnathLogo.appBar(size: 26),
+            child: SizedBox(
+              width: 170,
+              height: 40,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: ShivnathLogo.appBar(size: 24),
+              ),
+            ),
           ),
         ],
       ),
@@ -280,75 +532,67 @@ class _LoginScreenState extends State<LoginScreen> {
               children: [
                 const SizedBox(height: 12),
 
-                // Role Icon Badge
+                // Header Section (Clean Water Wala branding without boxy container clutter)
                 Row(
                   children: [
-                    Container(
-                      width: 58,
-                      height: 58,
-                      decoration: BoxDecoration(
-                        color: cfg.primarySoft,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: primaryThemeColor.withValues(alpha: 0.3),
-                          width: 1.2,
-                        ),
-                      ),
-                      child: Icon(
-                        roleIcon,
-                        size: 32,
-                        color: primaryThemeColor,
+                    CircleAvatar(
+                      radius: 24,
+                      backgroundColor: cfg.primarySoft,
+                      child: Icon(roleIcon, size: 26, color: primaryThemeColor),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            roleTitle,
+                            style: const TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w800,
+                              color: BrandColors.textPrimary,
+                              letterSpacing: -0.4,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            cfg.isAdmin ? 'Security & Control Portal' : 'Pure Water, Delivered Fast',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: BrandColors.textSecondary,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    if (cfg.isAdmin) ...[
-                      const SizedBox(width: 12),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: BrandColors.redSoft,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: BrandColors.red.withValues(alpha: 0.3),
-                          ),
-                        ),
-                        child: const Text(
-                          'SECURITY & CONTROL',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                            color: BrandColors.redDark,
-                            letterSpacing: 0.4,
-                          ),
-                        ),
-                      ),
-                    ],
                   ],
                 ),
 
-                const SizedBox(height: 20),
+                const SizedBox(height: 24),
 
-                // Title
-                Text(
-                  roleTitle,
-                  style: const TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w900,
-                    color: BrandColors.textPrimary,
-                    letterSpacing: -0.4,
+                if (_loginError != null) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.error_outline_rounded, color: Color(0xFFDC2626), size: 18),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _loginError!,
+                            style: const TextStyle(fontSize: 12, color: Color(0xFF991B1B), fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-
-                const SizedBox(height: 6),
-
-                const Text(
-                  'Enter your credentials to access your portal',
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: BrandColors.textSecondary,
-                  ),
-                ),
-
-                const SizedBox(height: 28),
+                  const SizedBox(height: 16),
+                ],
 
                 // Email
                 TextFormField(
@@ -358,13 +602,23 @@ class _LoginScreenState extends State<LoginScreen> {
                   textInputAction: TextInputAction.next,
                   decoration: InputDecoration(
                     labelText: 'Email Address',
+                    filled: true,
+                    fillColor: const Color(0xFFF8FAFC),
                     prefixIcon: Icon(
                       Icons.email_outlined,
                       color: primaryThemeColor,
                       size: 20,
                     ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
                     focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(16),
                       borderSide: BorderSide(
                         color: primaryThemeColor,
                         width: 1.8,
@@ -379,7 +633,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   },
                 ),
 
-                const SizedBox(height: 18),
+                const SizedBox(height: 14),
 
                 // Password
                 TextFormField(
@@ -390,13 +644,23 @@ class _LoginScreenState extends State<LoginScreen> {
                   onFieldSubmitted: (_) => _login(),
                   decoration: InputDecoration(
                     labelText: 'Password',
+                    filled: true,
+                    fillColor: const Color(0xFFF8FAFC),
                     prefixIcon: Icon(
                       Icons.lock_outline_rounded,
                       color: primaryThemeColor,
                       size: 20,
                     ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
                     focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(16),
                       borderSide: BorderSide(
                         color: primaryThemeColor,
                         width: 1.8,
@@ -489,28 +753,100 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 ),
 
-                // Browse as Guest option for Customer (App Store Guideline 4.3 / 5.1.1 compliant)
+                // Customer Alternative Sign-In & Guest Access
                 if (role == AppConstants.customerRole) ...[
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      const Expanded(child: Divider(color: Color(0xFFE2E8F0))),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Text(
+                          'or continue with',
+                          style: TextStyle(fontSize: 12, color: Colors.grey[600], fontWeight: FontWeight.w500),
+                        ),
+                      ),
+                      const Expanded(child: Divider(color: Color(0xFFE2E8F0))),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: const Color(0xFF1F2937),
+                        side: const BorderSide(color: Color(0xFFE2E8F0), width: 1.2),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                      ),
+                      onPressed: isLoading ? null : _loginWithGoogle,
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _GoogleGLogo(size: 20),
+                          SizedBox(width: 12),
+                          Flexible(
+                            child: Text(
+                              'Continue with Google',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 12),
                   SizedBox(
                     width: double.infinity,
-                    height: 48,
-                    child: OutlinedButton.icon(
+                    height: 50,
+                    child: OutlinedButton(
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: BrandColors.primaryBlue,
-                        side: const BorderSide(color: Color(0xFFBAE6FD), width: 1.5),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
+                        backgroundColor: const Color(0xFFF8FAFC),
+                        foregroundColor: BrandColors.textPrimary,
+                        side: const BorderSide(color: Color(0xFFE2E8F0), width: 1.2),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                       ),
+                      onPressed: isLoading ? null : _openMobileOtpSheet,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.phone_android_rounded, size: 19, color: primaryThemeColor),
+                          const SizedBox(width: 10),
+                          const Flexible(
+                            child: Text(
+                              'Sign in with Mobile OTP',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Center(
+                    child: TextButton(
                       onPressed: isLoading ? null : _continueAsGuest,
-                      icon: const Icon(Icons.explore_outlined, size: 19),
-                      label: const Text(
-                        'Browse Products as Guest',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                        ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.storefront_outlined, size: 18, color: BrandColors.primaryBlue),
+                          SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              'Browse Products as Guest',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: BrandColors.primaryBlue),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -621,4 +957,53 @@ class _LoginScreenState extends State<LoginScreen> {
     }
     return 'Use your registered email and password to access your Water Wala account.';
   }
+}
+
+class _GoogleGLogo extends StatelessWidget {
+  final double size;
+  const _GoogleGLogo({this.size = 20});
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size.square(size),
+      painter: _GoogleGLogoPainter(),
+    );
+  }
+}
+
+class _GoogleGLogoPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final center = Offset(w / 2, h / 2);
+    final stroke = w * 0.21;
+    final rect = Rect.fromCircle(center: center, radius: (w - stroke) / 2);
+
+    Paint arcPaint(Color c) => Paint()
+      ..color = c
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke
+      ..strokeCap = StrokeCap.butt;
+
+    // Red top-left arc
+    canvas.drawArc(rect, -2.55, 1.85, false, arcPaint(const Color(0xFFEA4335)));
+    // Yellow left arc
+    canvas.drawArc(rect, 2.55, 1.18, false, arcPaint(const Color(0xFFFBBC05)));
+    // Green bottom arc
+    canvas.drawArc(rect, 0.72, 1.83, false, arcPaint(const Color(0xFF34A853)));
+    // Blue right-bottom arc
+    canvas.drawArc(rect, -0.05, 0.85, false, arcPaint(const Color(0xFF4285F4)));
+
+    // Blue horizontal crossbar
+    final barPaint = Paint()..color = const Color(0xFF4285F4);
+    canvas.drawRect(
+      Rect.fromLTWH(w * 0.50, h * 0.41, w * 0.46, stroke * 0.92),
+      barPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

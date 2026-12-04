@@ -416,7 +416,8 @@ class InventoryService {
       final uri = Uri.parse('$baseUrl/api/inventory/dealer-batches/').replace(
         queryParameters: dealerId != null ? {'dealer_id': dealerId.toString()} : null,
       );
-      final response = await ApiClient.get(uri, headers: await _headers());
+      final response = await ApiClient.get(uri, headers: await _headers())
+          .timeout(const Duration(seconds: 20));
       return _decodeResponse(response);
     } catch (e) {
       return {'success': false, 'message': 'Network error: $e'};
@@ -432,7 +433,8 @@ class InventoryService {
       final uri = Uri.parse('$baseUrl/api/inventory/dealer-stock-requests/').replace(
         queryParameters: qp.isEmpty ? null : qp,
       );
-      final response = await ApiClient.get(uri, headers: await _headers());
+      final response = await ApiClient.get(uri, headers: await _headers())
+          .timeout(const Duration(seconds: 20));
       return _decodeResponse(response);
     } catch (e) {
       return {'success': false, 'message': 'Network error: $e'};
@@ -447,7 +449,7 @@ class InventoryService {
         uri,
         headers: await _headers(),
         body: jsonEncode(data),
-      );
+      ).timeout(const Duration(seconds: 25));
       return _decodeResponse(response);
     } catch (e) {
       return {'success': false, 'message': 'Network error: $e'};
@@ -1253,6 +1255,17 @@ class InventoryService {
         headers: await _headers(),
         body: jsonEncode(payload),
       );
+      return _decodeResponse(response);
+    } catch (e) {
+      return {'success': false, 'message': 'Network error: $e'};
+    }
+  }
+
+  Future<Map<String, dynamic>> getDealerStockRequestStatusTimeline(int requestId) async {
+    try {
+      final uri = Uri.parse('$baseUrl/api/inventory/dealer-stock-requests/$requestId/status/');
+      final response = await ApiClient.get(uri, headers: await _headers())
+          .timeout(const Duration(seconds: 20));
       return _decodeResponse(response);
     } catch (e) {
       return {'success': false, 'message': 'Network error: $e'};

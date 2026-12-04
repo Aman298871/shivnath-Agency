@@ -9,7 +9,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/repositories/app_repositories.dart';
-import '../../../core/services/api_client.dart';
+import '../../../core/services/auth_service.dart';
+import '../../../core/services/delivery_pricing_service.dart';
 import '../../../core/services/packaging_service.dart';
 import '../../../core/services/session_service.dart';
 import '../cart/cart_provider.dart';
@@ -82,6 +83,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   String? _deliveryErrorMsg;
   double? _destLat;
   double? _destLng;
+  bool _isUrgentDelivery = false;
+  double _urgentFee = 0.0;
+  double? _urgentDistanceKm;
+  String _urgentSlabLabel = '';
+  bool _isCalculatingUrgent = false;
+  String? _urgentError;
+  final String _idempotencyKey = 'ORD-${DateTime.now().millisecondsSinceEpoch}';
   Timer? _addressDebounce;
 
   bool _isGstRequested = false;
@@ -176,8 +184,48 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     }
   }
 
+  Future<void> _toggleUrgentDelivery(bool value, double subtotal) async {
+    setState(() {
+      _isUrgentDelivery = value;
+      _urgentError = null;
+      if (!value) {
+        _urgentFee = 0.0;
+        _urgentDistanceKm = null;
+        _urgentSlabLabel = '';
+        _recalculateTaxes(subtotal);
+      } else {
+        _isCalculatingUrgent = true;
+      }
+    });
+    if (!value) return;
+
+    final res = await DeliveryPricingService().previewUrgentDelivery(
+      latitude: _destLat,
+      longitude: _destLng,
+      orderAmount: subtotal,
+    );
+    if (!mounted) return;
+    setState(() {
+      _isCalculatingUrgent = false;
+      if (res['success'] == true && res['data'] is Map<String, dynamic>) {
+        final d = res['data'] as Map<String, dynamic>;
+        _urgentFee =
+            double.tryParse(d['urgent_delivery_fee']?.toString() ?? '0') ?? 0.0;
+        _urgentDistanceKm = double.tryParse(d['distance_km']?.toString() ?? '');
+        _urgentSlabLabel = d['slab_label']?.toString() ?? '';
+      } else {
+        _isUrgentDelivery = false;
+        _urgentFee = 0.0;
+        _urgentSlabLabel = '';
+        _urgentError =
+            res['message']?.toString() ?? 'Urgent delivery unavailable.';
+      }
+      _recalculateTaxes(subtotal);
+    });
+  }
+
   void _recalculateTaxes(double subtotal) {
-    final delivery = _deliveryFee;
+    final delivery = _deliveryFee + (_isUrgentDelivery ? _urgentFee : 0.0);
     final isIntraState =
         gstStateController.text.trim().isEmpty ||
         gstStateController.text.trim().toLowerCase() == 'chhattisgarh';
@@ -428,264 +476,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     );
   }
 
-  Future<void> _showBrowseZonesModal() async {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) {
-        String searchQuery = '';
-        List<dynamic> allZones = [];
-        bool loading = true;
-
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            if (loading) {
-              Future.microtask(() async {
-                try {
-                  final token = await SessionService().getAccessToken();
-                  final res = await ApiClient.get(
-                    Uri.parse(
-                      '${AppConstants.apiBaseUrl}/api/accounts/zones/?is_active=true',
-                    ),
-                    headers: {
-                      'Accept': 'application/json',
-                      if (token != null && token.isNotEmpty)
-                        'Authorization': 'Bearer $token',
-                    },
-                  );
-                  if (res.statusCode >= 200 && res.statusCode < 300) {
-                    final data = jsonDecode(res.body);
-                    allZones = data['zones'] ?? [];
-                  }
-                } catch (_) {}
-                if (ctx.mounted) {
-                  setModalState(() => loading = false);
-                }
-              });
-            }
-
-            final filteredZones = allZones.where((z) {
-              final zName = (z['name'] ?? '').toString().toLowerCase();
-              final dName = (z['district_name'] ?? '').toString().toLowerCase();
-              final locs = ((z['localities'] as List?) ?? [])
-                  .join(' ')
-                  .toLowerCase();
-              final q = searchQuery.toLowerCase();
-              return zName.contains(q) || dName.contains(q) || locs.contains(q);
-            }).toList();
-
-            return DraggableScrollableSheet(
-              initialChildSize: 0.75,
-              minChildSize: 0.5,
-              maxChildSize: 0.95,
-              expand: false,
-              builder: (_, scrollController) {
-                return Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 12,
-                  ),
-                  child: Column(
-                    children: [
-                      Container(
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: Colors.grey.shade300,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.explore_outlined,
-                            color: Color(0xFF0284C7),
-                          ),
-                          const SizedBox(width: 8),
-                          const Text(
-                            'Discover Zones & Covered Areas',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const Spacer(),
-                          IconButton(
-                            icon: const Icon(Icons.close),
-                            onPressed: () => Navigator.pop(ctx),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      TextField(
-                        decoration: InputDecoration(
-                          hintText:
-                              'Search zone, district or covered locality...',
-                          prefixIcon: const Icon(Icons.search, size: 20),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                        ),
-                        onChanged: (val) =>
-                            setModalState(() => searchQuery = val),
-                      ),
-                      const SizedBox(height: 12),
-                      if (loading)
-                        const Expanded(
-                          child: Center(child: CircularProgressIndicator()),
-                        )
-                      else if (filteredZones.isEmpty)
-                        const Expanded(
-                          child: Center(
-                            child: Text(
-                              'No service zones matching your search.',
-                            ),
-                          ),
-                        )
-                      else
-                        Expanded(
-                          child: ListView.separated(
-                            controller: scrollController,
-                            itemCount: filteredZones.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(height: 10),
-                            itemBuilder: (c, idx) {
-                              final z = filteredZones[idx];
-                              final zName = z['name'] ?? 'Zone';
-                              final dName =
-                                  z['district_name'] ?? 'Chhattisgarh';
-                              final localities = List<String>.from(
-                                z['localities'] ?? [],
-                              );
-                              final hub =
-                                  z['fulfilment_hub_name'] ??
-                                  'Central Dispatch';
-
-                              return Container(
-                                padding: const EdgeInsets.all(12),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFF8FAFC),
-                                  borderRadius: BorderRadius.circular(12),
-                                  border: Border.all(
-                                    color: const Color(0xFFE2E8F0),
-                                  ),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                            vertical: 4,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFFE0F2FE),
-                                            borderRadius: BorderRadius.circular(
-                                              6,
-                                            ),
-                                          ),
-                                          child: Text(
-                                            dName,
-                                            style: const TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.bold,
-                                              color: Color(0xFF0369A1),
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Text(
-                                            zName,
-                                            style: const TextStyle(
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.bold,
-                                              color: Color(0xFF1E293B),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      'Fulfilment Origin: $hub',
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        color: Color(0xFF64748B),
-                                      ),
-                                    ),
-                                    if (localities.isNotEmpty) ...[
-                                      const SizedBox(height: 8),
-                                      const Text(
-                                        'Covered Localities (tap to select):',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w600,
-                                          color: Color(0xFF475569),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Wrap(
-                                        spacing: 6,
-                                        runSpacing: 6,
-                                        children: localities.map((loc) {
-                                          return ActionChip(
-                                            label: Text(
-                                              loc,
-                                              style: const TextStyle(
-                                                fontSize: 11,
-                                              ),
-                                            ),
-                                            backgroundColor: Colors.white,
-                                            side: BorderSide(
-                                              color: Colors.grey.shade300,
-                                            ),
-                                            onPressed: () {
-                                              Navigator.pop(ctx);
-                                              _applySuggestion({
-                                                'locality': loc,
-                                                'name': '$loc, $dName',
-                                                'city': dName,
-                                                'district': dName,
-                                                'zone_id': z['id'],
-                                                'zone_name': zName,
-                                                'fulfilment_hub': hub,
-                                                'covered_localities':
-                                                    localities,
-                                              });
-                                            },
-                                          );
-                                        }).toList(),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                    ],
-                  ),
-                );
-              },
-            );
-          },
-        );
-      },
-    );
-  }
-
   void _syncManualStructuredAddress() {
     final parts = [
       if (houseNoController.text.trim().isNotEmpty)
@@ -778,6 +568,17 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               'GPS Pin (${position.latitude.toStringAsFixed(4)}, ${position.longitude.toStringAsFixed(4)})';
         }
         _isLocatingGps = false;
+      });
+
+      // Persist customer's GPS so urgent delivery distance calculation has a valid reference
+      AuthService().updateProfile({
+        'latitude': position.latitude,
+        'longitude': position.longitude,
+      }).then((_) {
+        if (mounted && (_isUrgentDelivery || (_urgentError ?? '').toLowerCase().contains('gps') || (_urgentError ?? '').toLowerCase().contains('location'))) {
+          final subtotal = context.read<CartProvider>().subtotal;
+          _toggleUrgentDelivery(true, subtotal);
+        }
       });
 
       _calculateDeliveryCharges();
@@ -1891,6 +1692,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           'grand_total': authoritativeGrandTotal,
           'delivery_latitude': _destLat,
           'delivery_longitude': _destLng,
+          'is_urgent': _isUrgentDelivery,
+          'idempotency_key': _idempotencyKey,
           'status': 'order_placement',
           'payment': 'paid',
           'payment_mode': 'WALLET',
@@ -1915,8 +1718,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           'gst_pincode': _isGstRequested
               ? gstPincodeController.text.trim()
               : '',
-          'idempotency_key':
-              'wallet_order_${DateTime.now().millisecondsSinceEpoch}_$totalItems',
         });
 
         if (!mounted) return;
@@ -2203,6 +2004,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           'grand_total': authoritativeGrandTotal,
           'delivery_latitude': _destLat,
           'delivery_longitude': _destLng,
+          'is_urgent': _isUrgentDelivery,
+          'idempotency_key': _idempotencyKey,
           'status': 'order_placement',
           'payment': 'pending',
           'payment_mode': 'FRANCHISE_COLLECTION',
@@ -2293,6 +2096,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         'grand_total': authoritativeGrandTotal,
         'delivery_latitude': _destLat,
         'delivery_longitude': _destLng,
+        'is_urgent': _isUrgentDelivery,
+        'idempotency_key': _idempotencyKey,
         'status': 'order_placement',
         'payment': 'pending',
         'payment_mode': 'RAZORPAY',
@@ -2561,7 +2366,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                           },
                         ),
                         const SizedBox(height: 12),
-                        // Address Entry Header with GPS and Discover Zones buttons
+                        // Address Entry Header with GPS button
                         Wrap(
                           alignment: WrapAlignment.spaceBetween,
                           crossAxisAlignment: WrapCrossAlignment.center,
@@ -2580,25 +2385,6 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                               spacing: 4,
                               runSpacing: 2,
                               children: [
-                                TextButton.icon(
-                                  style: TextButton.styleFrom(
-                                    visualDensity: VisualDensity.compact,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: 4,
-                                    ),
-                                    foregroundColor: const Color(0xFF0369A1),
-                                  ),
-                                  onPressed: _showBrowseZonesModal,
-                                  icon: const Icon(
-                                    Icons.explore_outlined,
-                                    size: 15,
-                                  ),
-                                  label: const Text(
-                                    'Discover Zones',
-                                    style: TextStyle(fontSize: 12),
-                                  ),
-                                ),
                                 TextButton.icon(
                                   style: TextButton.styleFrom(
                                     visualDensity: VisualDensity.compact,
@@ -4431,7 +4217,132 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                     'Items Subtotal (${cart.itemCount} items)',
                                 value: '₹${cart.subtotal.toStringAsFixed(2)}',
                               ),
-                              const SizedBox(height: 10),
+                              const SizedBox(height: 8),
+                              SwitchListTile.adaptive(
+                                contentPadding: EdgeInsets.zero,
+                                dense: true,
+                                title: const Text(
+                                  'Urgent Delivery (Priority)',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  _isCalculatingUrgent
+                                      ? 'Calculating distance-based urgent fee...'
+                                      : (_isUrgentDelivery
+                                            ? 'Distance: ${_urgentDistanceKm?.toStringAsFixed(2) ?? '0.00'} km${_urgentSlabLabel.isNotEmpty ? ' • $_urgentSlabLabel' : ''}'
+                                            : 'Distance-based fee from your registered GPS'),
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: _isUrgentDelivery
+                                        ? const Color(0xFFC2410C)
+                                        : Colors.grey[600],
+                                  ),
+                                ),
+                                value: _isUrgentDelivery,
+                                onChanged: _isCalculatingUrgent
+                                    ? null
+                                    : (val) => _toggleUrgentDelivery(
+                                        val,
+                                        cart.subtotal,
+                                      ),
+                              ),
+                              if (_urgentError != null) ...[
+                                Container(
+                                  width: double.infinity,
+                                  margin: const EdgeInsets.only(bottom: 8),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFFEF2F2),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: const Color(0xFFFECACA),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.error_outline_rounded,
+                                        size: 16,
+                                        color: Color(0xFFDC2626),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          _urgentError!,
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: Color(0xFFB91C1C),
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ),
+                                      if ((_urgentError ?? '').toLowerCase().contains('gps') ||
+                                          (_urgentError ?? '').toLowerCase().contains('location'))
+                                        TextButton(
+                                          onPressed: _isLocatingGps ? null : _detectCurrentLocation,
+                                          style: TextButton.styleFrom(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 4,
+                                            ),
+                                            minimumSize: Size.zero,
+                                            tapTargetSize:
+                                                MaterialTapTargetSize.shrinkWrap,
+                                          ),
+                                          child: Text(
+                                            _isLocatingGps ? 'Locating...' : 'Use GPS',
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                      TextButton(
+                                        onPressed: _isCalculatingUrgent
+                                            ? null
+                                            : () => _toggleUrgentDelivery(
+                                                true,
+                                                cart.subtotal,
+                                              ),
+                                        style: TextButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 4,
+                                          ),
+                                          minimumSize: Size.zero,
+                                          tapTargetSize:
+                                              MaterialTapTargetSize.shrinkWrap,
+                                        ),
+                                        child: const Text(
+                                          'Retry',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                              if (_isUrgentDelivery ||
+                                  _isCalculatingUrgent) ...[
+                                _SummaryRow(
+                                  title: 'Urgent Delivery Fee',
+                                  value: _isCalculatingUrgent
+                                      ? 'Calculating...'
+                                      : '₹${_urgentFee.toStringAsFixed(2)}',
+                                  color: Colors.deepOrange,
+                                ),
+                                const SizedBox(height: 6),
+                              ],
+                              const SizedBox(height: 4),
                               _SummaryRow(
                                 title: 'Delivery Charges',
                                 value: _isCalculatingDelivery

@@ -32,6 +32,7 @@ class _DealerStockRequestFulfillmentScreenState
   bool _fulfilling = false;
   String? _error;
   Map<String, dynamic>? _fulfillmentData;
+  List<Map<String, dynamic>> _statusHistory = [];
 
   @override
   void initState() {
@@ -46,7 +47,23 @@ class _DealerStockRequestFulfillmentScreenState
     });
 
     try {
-      final res = await _invService.getStockRequestFulfillment(widget.requestId);
+      final results = await Future.wait([
+        _invService.getStockRequestFulfillment(widget.requestId),
+        _invService.getDealerStockRequestStatusTimeline(widget.requestId),
+      ]);
+      final res = results[0];
+      final timelineRes = results[1];
+      final List<Map<String, dynamic>> historyList = [];
+      final tData = timelineRes['data'];
+      if (tData is Map && tData['history'] is List) {
+        for (final item in (tData['history'] as List)) {
+          if (item is Map) historyList.add(Map<String, dynamic>.from(item));
+        }
+      } else if (widget.initialRequest?['status_history'] is List) {
+        for (final item in (widget.initialRequest!['status_history'] as List)) {
+          if (item is Map) historyList.add(Map<String, dynamic>.from(item));
+        }
+      }
       Map<String, dynamic>? dataMap;
       if (res['fulfillment'] is Map) {
         dataMap = Map<String, dynamic>.from(res['fulfillment'] as Map);
@@ -63,6 +80,7 @@ class _DealerStockRequestFulfillmentScreenState
         if (mounted) {
           setState(() {
             _fulfillmentData = dataMap;
+            _statusHistory = historyList;
             _loading = false;
           });
         }
@@ -266,6 +284,16 @@ class _DealerStockRequestFulfillmentScreenState
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
             children: [
+              // 0. Visual 5-Stage Order Status Stepper (matches Customer Order Lifecycle)
+              _buildOrderStatusStepperCard(status),
+              const SizedBox(height: 14),
+
+              // 0b. Admin Quick Status Update Controls
+              if (!widget.isFranchiseView && !isCompleted && status != 'CANCELLED' && status != 'REJECTED') ...[
+                _buildAdminStageControlsCard(status),
+                const SizedBox(height: 14),
+              ],
+
               // 1. Plain Words / Child-Friendly Explanation Card
               _buildChildFriendlyCard(childExplanation),
               const SizedBox(height: 14),
@@ -293,6 +321,12 @@ class _DealerStockRequestFulfillmentScreenState
               // 7. Linked Production Batches & History
               _buildLinkedBatchesCard(linkedBatches, prodSummary),
               const SizedBox(height: 14),
+
+              // 7b. Complete Order Status Timeline
+              if (_statusHistory.isNotEmpty) ...[
+                _buildStatusTimelineCard(_statusHistory),
+                const SizedBox(height: 14),
+              ],
 
               // 8. Sibling Requests (Multi-Product Order)
               if (siblingReqs.isNotEmpty) ...[
@@ -1136,6 +1170,287 @@ class _DealerStockRequestFulfillmentScreenState
   // =========================================================================
   // SECTION 8: SIBLING MULTI-PRODUCT REQUESTS
   // =========================================================================
+  Future<void> _updateStage(String newStatus) async {
+    if (_fulfilling) return;
+    setState(() => _fulfilling = true);
+    final res = await _invService.updateDealerStockRequestStatus(
+      widget.requestId,
+      newStatus,
+      notes: 'Updated to ${newStatus.replaceAll('_', ' ')} from tracker',
+    );
+    if (!mounted) return;
+    setState(() => _fulfilling = false);
+    if (res['success'] == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Order status updated to ${newStatus.replaceAll('_', ' ')}'),
+          backgroundColor: const Color(0xFF10B981),
+        ),
+      );
+      _loadFulfillmentDetails();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res['message']?.toString() ?? 'Failed to update status'),
+          backgroundColor: const Color(0xFFDC2626),
+        ),
+      );
+    }
+  }
+
+  Widget _buildAdminStageControlsCard(String currentStatus) {
+    final stages = [
+      ('APPROVED', 'Accept / Approve'),
+      ('PREPARED', 'Preparing / Packed'),
+      ('READY_FOR_DISPATCH', 'Ready for Dispatch'),
+      ('DISPATCHED', 'Dispatched'),
+      ('RECEIVED', 'Delivered'),
+    ];
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: Color(0xFFBAE6FD)),
+      ),
+      color: const Color(0xFFF0F9FF),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Update Franchise Order Status',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFF0369A1)),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: stages.map((s) {
+                final isCurrent = currentStatus == s.$1;
+                return ActionChip(
+                  label: Text(
+                    s.$2,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: isCurrent ? Colors.white : const Color(0xFF0369A1),
+                    ),
+                  ),
+                  backgroundColor: isCurrent ? const Color(0xFF0284C7) : Colors.white,
+                  side: const BorderSide(color: Color(0xFF0284C7)),
+                  onPressed: (_fulfilling || isCurrent) ? null : () => _updateStage(s.$1),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOrderStatusStepperCard(String currentStatus) {
+    final st = currentStatus.toUpperCase();
+    final isCancelledOrRejected = st == 'CANCELLED' || st == 'REJECTED';
+    int activeIdx = 0;
+    if (st == 'RECEIVED' || st == 'COMPLETED') {
+      activeIdx = 4;
+    } else if (st == 'DISPATCHED' || st == 'PARTIALLY_DISPATCHED') {
+      activeIdx = 3;
+    } else if (st == 'PREPARING' ||
+        st == 'PREPARED' ||
+        st == 'PRODUCTION_PENDING' ||
+        st == 'PRODUCTION_IN_PROGRESS' ||
+        st == 'PRODUCTION_COMPLETED' ||
+        st == 'READY_FOR_DISPATCH') {
+      activeIdx = 2;
+    } else if (st == 'APPROVED') {
+      activeIdx = 1;
+    }
+
+    final steps = [
+      ('Order Received', 'Pending admin review'),
+      ('Accepted / Approved', 'Confirmed by Central Plant'),
+      ('Preparing / Packing', 'Stock being prepared for dispatch'),
+      ('Dispatched', 'On the way to franchise'),
+      ('Delivered', 'Received at franchise'),
+    ];
+
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: Colors.grey.shade200),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Order Status Progress',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: (isCancelledOrRejected ? const Color(0xFFDC2626) : const Color(0xFF0284C7)).withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    st.replaceAll('_', ' '),
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      color: isCancelledOrRejected ? const Color(0xFFDC2626) : const Color(0xFF0284C7),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (isCancelledOrRejected) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF2F2),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFFECACA)),
+                ),
+                child: Text(
+                  'This stock request was ${st.toLowerCase()}.',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFB91C1C)),
+                ),
+              ),
+            ] else ...[
+              const SizedBox(height: 12),
+              ...List.generate(steps.length, (idx) {
+                final done = idx <= activeIdx;
+                final isLast = idx == steps.length - 1;
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Column(
+                      children: [
+                        Container(
+                          width: 20,
+                          height: 20,
+                          decoration: BoxDecoration(
+                            color: done ? const Color(0xFF10B981) : const Color(0xFFE2E8F0),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            done ? Icons.check_rounded : Icons.circle,
+                            size: done ? 13 : 7,
+                            color: done ? Colors.white : const Color(0xFF94A3B8),
+                          ),
+                        ),
+                        if (!isLast)
+                          Container(
+                            width: 2,
+                            height: 22,
+                            color: idx < activeIdx ? const Color(0xFF10B981) : const Color(0xFFE2E8F0),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              steps[idx].$1,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: done ? FontWeight.w700 : FontWeight.w500,
+                                color: done ? const Color(0xFF0F172A) : const Color(0xFF64748B),
+                              ),
+                            ),
+                            Text(
+                              steps[idx].$2,
+                              style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              }),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusTimelineCard(List<Map<String, dynamic>> history) {
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: Colors.grey.shade200),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.timeline_rounded, color: Color(0xFF0284C7), size: 18),
+                SizedBox(width: 8),
+                Text(
+                  'Status Timeline & History',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                ),
+              ],
+            ),
+            const Divider(height: 18),
+            ...history.map((h) {
+              final newSt = (h['new_status'] ?? '').toString().replaceAll('_', ' ');
+              final notes = (h['notes'] ?? '').toString();
+              final by = (h['changed_by_name'] ?? h['changed_by'] ?? 'System').toString();
+              final at = _formatDate((h['changed_at'] ?? h['created_at'] ?? '').toString());
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      margin: const EdgeInsets.only(top: 4),
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(color: Color(0xFF0284C7), shape: BoxShape.circle),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(newSt, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
+                          if (notes.isNotEmpty)
+                            Text(notes, style: const TextStyle(fontSize: 11, color: Color(0xFF475569))),
+                          Text('$at • by $by', style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildSiblingRequestsCard(List siblings) {
     return Card(
       elevation: 0,

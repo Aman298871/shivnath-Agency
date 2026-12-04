@@ -26,19 +26,20 @@ from inventory.services import (
 logger = logging.getLogger(__name__)
 
 ALLOWED_ORDER_TRANSITIONS = {
-    'order_placement': ['plant_approval', 'invoice_generated', 'preparing', 'manufacturing', 'dispatch', 'cancelled', 'on_hold', 'rejected'],
+    'order_placement': ['plant_approval', 'invoice_generated', 'preparing', 'manufacturing', 'cancelled', 'on_hold', 'rejected'],
     'plant_approval': ['invoice_generated', 'preparing', 'manufacturing', 'dispatch', 'cancelled', 'on_hold', 'rejected'],
     'invoice_generated': ['preparing', 'manufacturing', 'dispatch', 'cancelled', 'on_hold', 'rejected'],
     'preparing': ['invoice_generated', 'manufacturing', 'dispatch', 'cancelled', 'on_hold', 'rejected'],
     'manufacturing': ['preparing', 'invoice_generated', 'dispatch', 'cancelled', 'on_hold', 'rejected'],
     'on_hold': ['order_placement', 'plant_approval', 'invoice_generated', 'preparing', 'manufacturing', 'dispatch', 'cancelled', 'rejected'],
-    'dispatch': ['delivered', 'cancelled', 'on_hold'],
+    'dispatch': ['out_for_delivery', 'delivered', 'on_hold'],
+    'out_for_delivery': ['delivered', 'on_hold'],
     'delivered': [],  # Terminal state
     'cancelled': [],  # Terminal state
     'rejected': [],   # Terminal state
 }
 
-PAYMENT_ALLOWED_STAGES = ['dispatch', 'delivered', 'payment_collection']
+PAYMENT_ALLOWED_STAGES = ['dispatch', 'out_for_delivery', 'delivered', 'payment_collection']
 
 
 def validate_order_status_transition(old_status, new_status):

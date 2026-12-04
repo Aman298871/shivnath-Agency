@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.db import models
 from django.contrib.auth.models import User
 import uuid
@@ -521,6 +522,19 @@ class DealerStockRequest(models.Model):
         related_name='dispatched_dealer_stock_requests'
     )
     received_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancelled_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='cancelled_dealer_stock_requests',
+    )
+    cancellation_reason = models.TextField(blank=True, default='')
+    is_urgent = models.BooleanField(default=False)
+    urgent_delivery_fee = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
+    urgent_distance_km = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    urgent_slab_label = models.CharField(max_length=120, blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

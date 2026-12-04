@@ -1,4 +1,10 @@
 from django.urls import path
+from .urgent_views import (
+    UrgentDeliveryConfigAPIView,
+    UrgentDeliveryPreviewAPIView,
+    UrgentDeliverySlabListCreateAPIView,
+    UrgentDeliverySlabDetailAPIView,
+)
 from billing.views import (
     InvoiceListAPIView,
     InvoiceDetailAPIView,
@@ -68,5 +74,9 @@ urlpatterns = [
     path('delivery/origin/', DeliveryOriginSettingsAPIView.as_view(), name='billing_delivery_origin'),
     path('delivery/bands/', DeliveryDistanceBandListCreateView.as_view(), name='billing_delivery_bands_list_create'),
     path('delivery/bands/<int:pk>/', DeliveryDistanceBandDetailView.as_view(), name='billing_delivery_bands_detail'),
+    path('delivery/urgent-config/', UrgentDeliveryConfigAPIView.as_view(), name='billing_urgent_delivery_config'),
+    path('delivery/urgent-preview/', UrgentDeliveryPreviewAPIView.as_view(), name='billing_urgent_delivery_preview'),
+    path('delivery/urgent-slabs/', UrgentDeliverySlabListCreateAPIView.as_view(), name='billing_urgent_delivery_slabs'),
+    path('delivery/urgent-slabs/<int:pk>/', UrgentDeliverySlabDetailAPIView.as_view(), name='billing_urgent_delivery_slab_detail'),
 ]
 

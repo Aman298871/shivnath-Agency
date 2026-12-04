@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.shortcuts import get_object_or_404
 from django.db import transaction
 from django.db.models import Q, F, Sum, DecimalField, ExpressionWrapper
@@ -1133,9 +1134,16 @@ class DealerStockRequestListCreateAPIView(views.APIView):
                         status=status.HTTP_400_BAD_REQUEST
                     )
 
+                is_urgent_raw = request.data.get('is_urgent', False)
+                is_urgent_req = (
+                    is_urgent_raw is True
+                    or str(is_urgent_raw).strip().lower() in ('true', '1', 'yes')
+                )
+                urg_slab = 'Priority Dispatch' if is_urgent_req else ''
+
                 created_requests = []
                 with transaction.atomic():
-                    for product, qty_int in validated_items:
+                    for idx, (product, qty_int) in enumerate(validated_items):
                         req_number = _generate_stock_request_number()
 
                         stock_req = DealerStockRequest.objects.create(
@@ -1144,14 +1152,18 @@ class DealerStockRequestListCreateAPIView(views.APIView):
                             product=product,
                             requested_quantity=qty_int,
                             dealer_notes=notes,
-                            status='REQUESTED'
+                            status='REQUESTED',
+                            is_urgent=is_urgent_req,
+                            urgent_delivery_fee=Decimal('0.00'),
+                            urgent_distance_km=None,
+                            urgent_slab_label=urg_slab,
                         )
                         DealerStockRequestStatusHistory.objects.create(
                             stock_request=stock_req,
                             old_status='',
                             new_status='REQUESTED',
                             changed_by=request.user if request.user.is_authenticated else None,
-                            notes=notes or 'Order received from franchise',
+                            notes=notes or ('Urgent priority stock order received from franchise' if is_urgent_req else 'Order received from franchise'),
                         )
                         created_requests.append(stock_req)
 
@@ -1161,9 +1173,10 @@ class DealerStockRequestListCreateAPIView(views.APIView):
                     summary_items = ", ".join([f"{sr.requested_quantity}x {sr.product.sku}" for sr in created_requests[:3]])
                     if len(created_requests) > 3:
                         summary_items += f" (+{len(created_requests) - 3} more)"
+                    urgent_prefix = "[URGENT PRIORITY] " if is_urgent_req else ""
                     AdminNotification.objects.create(
-                        title=f"New Stock Request: {dealer.business_name}",
-                        message=f"Franchise {dealer.business_name} requested Central Plant stock: {summary_items}. Request #{created_requests[0].request_number}.",
+                        title=f"{urgent_prefix}New Stock Request: {dealer.business_name}",
+                        message=f"{urgent_prefix}Franchise {dealer.business_name} requested Central Plant stock: {summary_items}. Request #{created_requests[0].request_number}.",
                         notification_type='stock_alert',
                         reference_id=created_requests[0].id,
                     )
@@ -1206,6 +1219,12 @@ class DealerStockRequestListCreateAPIView(views.APIView):
             if product.status != 'Active':
                 return Response({'success': False, 'error': f'Product {product.sku} is inactive.', 'message': f'Product {product.sku} is inactive.'}, status=status.HTTP_400_BAD_REQUEST)
 
+            is_urgent_raw = request.data.get('is_urgent', False)
+            is_urgent_req = (
+                is_urgent_raw is True
+                or str(is_urgent_raw).strip().lower() in ('true', '1', 'yes')
+            )
+            urg_slab = 'Priority Dispatch' if is_urgent_req else ''
             req_number = _generate_stock_request_number()
 
             stock_req = DealerStockRequest.objects.create(
@@ -1214,22 +1233,27 @@ class DealerStockRequestListCreateAPIView(views.APIView):
                 product=product,
                 requested_quantity=qty_int,
                 dealer_notes=notes,
-                status='REQUESTED'
+                status='REQUESTED',
+                is_urgent=is_urgent_req,
+                urgent_delivery_fee=Decimal('0.00'),
+                urgent_distance_km=None,
+                urgent_slab_label=urg_slab,
             )
             DealerStockRequestStatusHistory.objects.create(
                 stock_request=stock_req,
                 old_status='',
                 new_status='REQUESTED',
                 changed_by=request.user if request.user.is_authenticated else None,
-                notes=notes or 'Order received from franchise',
+                notes=notes or ('Urgent priority stock order received from franchise' if is_urgent_req else 'Order received from franchise'),
             )
 
             # Authoritative notification to Admin and Super Admin
             try:
                 from accounts.models import AdminNotification
+                urgent_prefix = "[URGENT PRIORITY] " if is_urgent_req else ""
                 AdminNotification.objects.create(
-                    title=f"New Stock Request: {dealer.business_name}",
-                    message=f"Franchise {dealer.business_name} requested {qty_int}x {product.sku} ({product.name}). Request #{req_number}.",
+                    title=f"{urgent_prefix}New Stock Request: {dealer.business_name}",
+                    message=f"{urgent_prefix}Franchise {dealer.business_name} requested {qty_int}x {product.sku} ({product.name}). Request #{req_number}.",
                     notification_type='stock_alert',
                     reference_id=stock_req.id,
                 )
@@ -1512,6 +1536,108 @@ class DealerStockRequestStatusUpdateAPIView(views.APIView):
 
     def post(self, request, pk):
         return self.patch(request, pk)
+
+
+class DealerStockRequestDetailAPIView(views.APIView):
+    """
+    GET /api/inventory/dealer-stock-requests/<pk>/
+    Retrieves a single DealerStockRequest with strict franchise ownership isolation.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        stock_req = get_object_or_404(
+            DealerStockRequest.objects.select_related('dealer', 'product', 'invoice').prefetch_related(
+                'allocations__production_batch', 'status_history__changed_by'
+            ),
+            pk=pk,
+        )
+        user = request.user
+        role = getattr(getattr(user, 'profile', None), 'role', '')
+        is_admin = user.is_superuser or user.is_staff or role in ('admin', 'super_admin')
+        if not is_admin:
+            dealer = getattr(user, 'franchise_profile', None)
+            if not dealer or stock_req.dealer_id != dealer.id:
+                return Response({'success': False, 'message': 'You are not authorized to view this order.'}, status=status.HTTP_403_FORBIDDEN)
+        return Response({'success': True, 'stock_request': DealerStockRequestSerializer(stock_req).data})
+
+
+class DealerStockRequestCancelAPIView(views.APIView):
+    """
+    POST /api/inventory/dealer-stock-requests/<pk>/cancel/
+    Pre-dispatch cancellation for Franchise/Dealer stock orders.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        from django.db import transaction
+        from accounts.models import AdminNotification
+
+        user = request.user
+        role = getattr(getattr(user, 'profile', None), 'role', '')
+        is_admin = user.is_superuser or user.is_staff or role in ('admin', 'super_admin')
+        reason = str(request.data.get('reason') or request.data.get('notes') or '').strip()
+        admin_override = bool(request.data.get('admin_override'))
+
+        with transaction.atomic():
+            stock_req = DealerStockRequest.objects.select_for_update().filter(pk=pk).first()
+            if not stock_req:
+                return Response({'success': False, 'message': 'Order not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+            if not is_admin:
+                dealer = getattr(user, 'franchise_profile', None)
+                if not dealer or stock_req.dealer_id != dealer.id:
+                    return Response({'success': False, 'message': 'You are not authorized to cancel this order.'}, status=status.HTTP_403_FORBIDDEN)
+
+            cur_status = (stock_req.status or '').upper().strip()
+            if cur_status == 'CANCELLED':
+                return Response({'success': True, 'message': 'Order is already cancelled.', 'stock_request': DealerStockRequestSerializer(stock_req).data})
+
+            pre_dispatch_statuses = {
+                'REQUESTED', 'UNDER_REVIEW', 'APPROVED',
+                'PRODUCTION_PENDING', 'PRODUCTION_IN_PROGRESS', 'PRODUCTION_COMPLETED',
+                'PREPARED', 'READY_FOR_DISPATCH', 'ON_HOLD',
+            }
+            if cur_status not in pre_dispatch_statuses:
+                if not (is_admin and admin_override and reason):
+                    return Response(
+                        {
+                            'success': False,
+                            'message': 'Your order has already been dispatched and can no longer be cancelled.',
+                            'error_code': 'CANCELLATION_DISPATCH_LOCKED',
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+            stock_req.cancelled_at = timezone.now()
+            stock_req.cancelled_by = user
+            stock_req.cancellation_reason = reason or 'Cancelled by franchise before dispatch.'
+            stock_req.save(update_fields=['cancelled_at', 'cancelled_by', 'cancellation_reason'])
+
+            updated = update_dealer_stock_request_status_atomic(
+                stock_request=stock_req,
+                new_status='CANCELLED',
+                actor=user,
+                notes=stock_req.cancellation_reason,
+                reason=stock_req.cancellation_reason,
+            )
+
+            try:
+                AdminNotification.objects.create(
+                    title=f"Franchise Order {updated.request_number} Cancelled",
+                    message=f"Franchise order {updated.request_number} was cancelled by {user.get_full_name() or user.username}. Reason: {updated.cancellation_reason}",
+                    notification_type='order_cancelled',
+                    reference_id=updated.id,
+                )
+            except Exception:
+                pass
+
+            updated.refresh_from_db()
+            return Response({
+                'success': True,
+                'message': f"Order {updated.request_number} has been cancelled.",
+                'stock_request': DealerStockRequestSerializer(updated).data,
+            })
 
 
 class InventoryLedgerListAPIView(generics.ListAPIView):

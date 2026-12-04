@@ -6,7 +6,8 @@ import 'session_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class DeliveryPricingService {
-  static final DeliveryPricingService _instance = DeliveryPricingService._internal();
+  static final DeliveryPricingService _instance =
+      DeliveryPricingService._internal();
   factory DeliveryPricingService() => _instance;
   DeliveryPricingService._internal();
   static const Duration _timeoutDuration = Duration(seconds: 35);
@@ -14,7 +15,8 @@ class DeliveryPricingService {
   static const Map<String, dynamic> fallbackOrigin = {
     'name': 'Shivnath Agency Central Dispatch',
     'depot_name': 'Shivnath Agency Central Dispatch',
-    'address': 'Ekta Nagar, Pragati Nagar, LIC Colony, near Mowa Thana, Raipur, Chhattisgarh',
+    'address':
+        'Ekta Nagar, Pragati Nagar, LIC Colony, near Mowa Thana, Raipur, Chhattisgarh',
     'pincode': '492014',
     'latitude': 21.267800,
     'longitude': 81.671100,
@@ -176,12 +178,18 @@ class DeliveryPricingService {
 
   Future<Map<String, dynamic>> getDeliveryOrigin() async {
     try {
-      final url = Uri.parse('${AppConstants.apiBaseUrl}/api/billing/delivery/origin/');
-      final res = await ApiClient.get(url, headers: await _authHeaders())
-          .timeout(_timeoutDuration);
+      final url = Uri.parse(
+        '${AppConstants.apiBaseUrl}/api/billing/delivery/origin/',
+      );
+      final res = await ApiClient.get(
+        url,
+        headers: await _authHeaders(),
+      ).timeout(_timeoutDuration);
       if (res.statusCode >= 200 && res.statusCode < 300) {
         final decoded = jsonDecode(res.body);
-        final originData = (decoded is Map && decoded.containsKey('origin')) ? decoded['origin'] : decoded;
+        final originData = (decoded is Map && decoded.containsKey('origin'))
+            ? decoded['origin']
+            : decoded;
         if (originData is Map) {
           await _cacheOrigin(Map<String, dynamic>.from(originData));
         }
@@ -190,7 +198,8 @@ class DeliveryPricingService {
       final cached = await _getCachedOrigin();
       return {
         'success': false,
-        'message': 'HTTP ${res.statusCode}: Failed to fetch from server.${cached != null ? " Displaying saved local cache." : ""}',
+        'message':
+            'HTTP ${res.statusCode}: Failed to fetch from server.${cached != null ? " Displaying saved local cache." : ""}',
         'origin': cached ?? fallbackOrigin,
         'is_cached': cached != null,
       };
@@ -198,7 +207,8 @@ class DeliveryPricingService {
       final cached = await _getCachedOrigin();
       return {
         'success': false,
-        'message': 'Server request timed out.${cached != null ? " Displaying saved local cache." : ""}',
+        'message':
+            'Server request timed out.${cached != null ? " Displaying saved local cache." : ""}',
         'origin': cached ?? fallbackOrigin,
         'is_cached': cached != null,
       };
@@ -206,7 +216,8 @@ class DeliveryPricingService {
       final cached = await _getCachedOrigin();
       return {
         'success': false,
-        'message': 'Error: $e.${cached != null ? " Displaying saved local cache." : ""}',
+        'message':
+            'Error: $e.${cached != null ? " Displaying saved local cache." : ""}',
         'origin': cached ?? fallbackOrigin,
         'is_cached': cached != null,
       };
@@ -215,13 +226,15 @@ class DeliveryPricingService {
 
   String _extractErrorMessage(dynamic decoded, String defaultMessage) {
     if (decoded is Map) {
-      if (decoded['message'] != null && decoded['message'].toString().isNotEmpty) {
+      if (decoded['message'] != null &&
+          decoded['message'].toString().isNotEmpty) {
         return decoded['message'].toString();
       }
       if (decoded['error'] != null && decoded['error'].toString().isNotEmpty) {
         return decoded['error'].toString();
       }
-      if (decoded['detail'] != null && decoded['detail'].toString().isNotEmpty) {
+      if (decoded['detail'] != null &&
+          decoded['detail'].toString().isNotEmpty) {
         return decoded['detail'].toString();
       }
       if (decoded['errors'] != null) {
@@ -231,7 +244,9 @@ class DeliveryPricingService {
           if (firstEntry != null) {
             final val = firstEntry.value;
             final valStr = val is List ? val.join(', ') : val.toString();
-            return firstEntry.key != 'non_field_errors' ? '${firstEntry.key}: $valStr' : valStr;
+            return firstEntry.key != 'non_field_errors'
+                ? '${firstEntry.key}: $valStr'
+                : valStr;
           }
         } else if (errors is List) {
           return errors.join(', ');
@@ -242,14 +257,23 @@ class DeliveryPricingService {
     return defaultMessage;
   }
 
-  Future<Map<String, dynamic>> updateDeliveryOrigin(Map<String, dynamic> data) async {
+  Future<Map<String, dynamic>> updateDeliveryOrigin(
+    Map<String, dynamic> data,
+  ) async {
     try {
-      final url = Uri.parse('${AppConstants.apiBaseUrl}/api/billing/delivery/origin/');
-      final res = await ApiClient.post(url, headers: await _authHeaders(), body: jsonEncode(data))
-          .timeout(_timeoutDuration);
+      final url = Uri.parse(
+        '${AppConstants.apiBaseUrl}/api/billing/delivery/origin/',
+      );
+      final res = await ApiClient.post(
+        url,
+        headers: await _authHeaders(),
+        body: jsonEncode(data),
+      ).timeout(_timeoutDuration);
       final decoded = jsonDecode(res.body);
       if (res.statusCode >= 200 && res.statusCode < 300) {
-        final originData = (decoded is Map && decoded.containsKey('origin')) ? decoded['origin'] : decoded;
+        final originData = (decoded is Map && decoded.containsKey('origin'))
+            ? decoded['origin']
+            : decoded;
         if (originData is Map) {
           await _cacheOrigin(Map<String, dynamic>.from(originData));
         } else {
@@ -257,9 +281,15 @@ class DeliveryPricingService {
         }
         return {'success': true, 'data': decoded};
       }
-      return {'success': false, 'message': _extractErrorMessage(decoded, 'Failed to update origin')};
+      return {
+        'success': false,
+        'message': _extractErrorMessage(decoded, 'Failed to update origin'),
+      };
     } on TimeoutException {
-      return {'success': false, 'message': 'Request timed out while saving origin. Please retry.'};
+      return {
+        'success': false,
+        'message': 'Request timed out while saving origin. Please retry.',
+      };
     } catch (e) {
       return {'success': false, 'message': 'Error: $e'};
     }
@@ -267,12 +297,18 @@ class DeliveryPricingService {
 
   Future<Map<String, dynamic>> getDistanceBands() async {
     try {
-      final url = Uri.parse('${AppConstants.apiBaseUrl}/api/billing/delivery/bands/');
-      final res = await ApiClient.get(url, headers: await _authHeaders())
-          .timeout(_timeoutDuration);
+      final url = Uri.parse(
+        '${AppConstants.apiBaseUrl}/api/billing/delivery/bands/',
+      );
+      final res = await ApiClient.get(
+        url,
+        headers: await _authHeaders(),
+      ).timeout(_timeoutDuration);
       if (res.statusCode >= 200 && res.statusCode < 300) {
         final decoded = jsonDecode(res.body);
-        final list = decoded is List ? decoded : (decoded['bands'] ?? decoded['data'] ?? []);
+        final list = decoded is List
+            ? decoded
+            : (decoded['bands'] ?? decoded['data'] ?? []);
         final listTyped = list is List ? list : [];
         await _cacheBands(listTyped);
         return {'success': true, 'bands': listTyped};
@@ -284,7 +320,10 @@ class DeliveryPricingService {
       final cached = await _getCachedBands();
       return {
         'success': false,
-        'message': _extractErrorMessage(decoded, 'HTTP ${res.statusCode}: Failed to load distance bands from server.${cached != null && cached.isNotEmpty ? " Displaying saved local cache." : ""}'),
+        'message': _extractErrorMessage(
+          decoded,
+          'HTTP ${res.statusCode}: Failed to load distance bands from server.${cached != null && cached.isNotEmpty ? " Displaying saved local cache." : ""}',
+        ),
         'bands': cached ?? [],
         'is_cached': cached != null && cached.isNotEmpty,
       };
@@ -292,7 +331,8 @@ class DeliveryPricingService {
       final cached = await _getCachedBands();
       return {
         'success': false,
-        'message': 'Request timed out while loading distance bands.${cached != null && cached.isNotEmpty ? " Displaying saved local cache." : ""}',
+        'message':
+            'Request timed out while loading distance bands.${cached != null && cached.isNotEmpty ? " Displaying saved local cache." : ""}',
         'bands': cached ?? [],
         'is_cached': cached != null && cached.isNotEmpty,
       };
@@ -300,42 +340,72 @@ class DeliveryPricingService {
       final cached = await _getCachedBands();
       return {
         'success': false,
-        'message': 'Error loading distance bands: $e.${cached != null && cached.isNotEmpty ? " Displaying saved local cache." : ""}',
+        'message':
+            'Error loading distance bands: $e.${cached != null && cached.isNotEmpty ? " Displaying saved local cache." : ""}',
         'bands': cached ?? [],
         'is_cached': cached != null && cached.isNotEmpty,
       };
     }
   }
 
-  Future<Map<String, dynamic>> createDistanceBand(Map<String, dynamic> data) async {
+  Future<Map<String, dynamic>> createDistanceBand(
+    Map<String, dynamic> data,
+  ) async {
     try {
-      final url = Uri.parse('${AppConstants.apiBaseUrl}/api/billing/delivery/bands/');
-      final res = await ApiClient.post(url, headers: await _authHeaders(), body: jsonEncode(data))
-          .timeout(_timeoutDuration);
+      final url = Uri.parse(
+        '${AppConstants.apiBaseUrl}/api/billing/delivery/bands/',
+      );
+      final res = await ApiClient.post(
+        url,
+        headers: await _authHeaders(),
+        body: jsonEncode(data),
+      ).timeout(_timeoutDuration);
       final decoded = jsonDecode(res.body);
       if (res.statusCode >= 200 && res.statusCode < 300) {
         return {'success': true, 'data': decoded};
       }
-      return {'success': false, 'message': _extractErrorMessage(decoded, 'Failed to create band')};
+      return {
+        'success': false,
+        'message': _extractErrorMessage(decoded, 'Failed to create band'),
+      };
     } on TimeoutException {
-      return {'success': false, 'message': 'Request timed out after 30s while creating band. Please retry.'};
+      return {
+        'success': false,
+        'message':
+            'Request timed out after 30s while creating band. Please retry.',
+      };
     } catch (e) {
       return {'success': false, 'message': 'Error: $e'};
     }
   }
 
-  Future<Map<String, dynamic>> updateDistanceBand(int id, Map<String, dynamic> data) async {
+  Future<Map<String, dynamic>> updateDistanceBand(
+    int id,
+    Map<String, dynamic> data,
+  ) async {
     try {
-      final url = Uri.parse('${AppConstants.apiBaseUrl}/api/billing/delivery/bands/$id/');
-      final res = await ApiClient.patch(url, headers: await _authHeaders(), body: jsonEncode(data))
-          .timeout(_timeoutDuration);
+      final url = Uri.parse(
+        '${AppConstants.apiBaseUrl}/api/billing/delivery/bands/$id/',
+      );
+      final res = await ApiClient.patch(
+        url,
+        headers: await _authHeaders(),
+        body: jsonEncode(data),
+      ).timeout(_timeoutDuration);
       final decoded = jsonDecode(res.body);
       if (res.statusCode >= 200 && res.statusCode < 300) {
         return {'success': true, 'data': decoded};
       }
-      return {'success': false, 'message': _extractErrorMessage(decoded, 'Failed to update band')};
+      return {
+        'success': false,
+        'message': _extractErrorMessage(decoded, 'Failed to update band'),
+      };
     } on TimeoutException {
-      return {'success': false, 'message': 'Request timed out after 30s while updating band. Please retry.'};
+      return {
+        'success': false,
+        'message':
+            'Request timed out after 30s while updating band. Please retry.',
+      };
     } catch (e) {
       return {'success': false, 'message': 'Error: $e'};
     }
@@ -343,9 +413,13 @@ class DeliveryPricingService {
 
   Future<Map<String, dynamic>> deleteDistanceBand(int id) async {
     try {
-      final url = Uri.parse('${AppConstants.apiBaseUrl}/api/billing/delivery/bands/$id/');
-      final res = await ApiClient.delete(url, headers: await _authHeaders())
-          .timeout(_timeoutDuration);
+      final url = Uri.parse(
+        '${AppConstants.apiBaseUrl}/api/billing/delivery/bands/$id/',
+      );
+      final res = await ApiClient.delete(
+        url,
+        headers: await _authHeaders(),
+      ).timeout(_timeoutDuration);
       if (res.statusCode >= 200 && res.statusCode < 300) {
         return {'success': true};
       }
@@ -353,9 +427,19 @@ class DeliveryPricingService {
       try {
         decoded = jsonDecode(res.body);
       } catch (_) {}
-      return {'success': false, 'message': _extractErrorMessage(decoded, 'HTTP ${res.statusCode}: Failed to delete band')};
+      return {
+        'success': false,
+        'message': _extractErrorMessage(
+          decoded,
+          'HTTP ${res.statusCode}: Failed to delete band',
+        ),
+      };
     } on TimeoutException {
-      return {'success': false, 'message': 'Request timed out after 30s while deleting band. Please retry.'};
+      return {
+        'success': false,
+        'message':
+            'Request timed out after 30s while deleting band. Please retry.',
+      };
     } catch (e) {
       return {'success': false, 'message': 'Error: $e'};
     }
@@ -363,9 +447,13 @@ class DeliveryPricingService {
 
   Future<Map<String, dynamic>> deleteAllDistanceBands() async {
     try {
-      final url = Uri.parse('${AppConstants.apiBaseUrl}/api/billing/delivery/bands/');
-      final res = await ApiClient.delete(url, headers: await _authHeaders())
-          .timeout(_timeoutDuration);
+      final url = Uri.parse(
+        '${AppConstants.apiBaseUrl}/api/billing/delivery/bands/',
+      );
+      final res = await ApiClient.delete(
+        url,
+        headers: await _authHeaders(),
+      ).timeout(_timeoutDuration);
       if (res.statusCode >= 200 && res.statusCode < 300) {
         return {'success': true};
       }
@@ -373,9 +461,19 @@ class DeliveryPricingService {
       try {
         decoded = jsonDecode(res.body);
       } catch (_) {}
-      return {'success': false, 'message': _extractErrorMessage(decoded, 'HTTP ${res.statusCode}: Failed to clear distance bands')};
+      return {
+        'success': false,
+        'message': _extractErrorMessage(
+          decoded,
+          'HTTP ${res.statusCode}: Failed to clear distance bands',
+        ),
+      };
     } on TimeoutException {
-      return {'success': false, 'message': 'Request timed out after 30s while clearing bands. Please retry.'};
+      return {
+        'success': false,
+        'message':
+            'Request timed out after 30s while clearing bands. Please retry.',
+      };
     } catch (e) {
       return {'success': false, 'message': 'Error: $e'};
     }
@@ -388,13 +486,14 @@ class DeliveryPricingService {
     String channel = 'CUSTOMER',
   }) async {
     try {
-      final url = Uri.parse('${AppConstants.apiBaseUrl}/api/billing/delivery/calculate/');
-      final Map<String, dynamic> body = {
-        'channel': channel,
-      };
+      final url = Uri.parse(
+        '${AppConstants.apiBaseUrl}/api/billing/delivery/calculate/',
+      );
+      final Map<String, dynamic> body = {'channel': channel};
       if (latitude != null) body['latitude'] = latitude;
       if (longitude != null) body['longitude'] = longitude;
-      if (address != null && address.trim().isNotEmpty) body['address'] = address.trim();
+      if (address != null && address.trim().isNotEmpty)
+        body['address'] = address.trim();
 
       final res = await ApiClient.post(
         url,
@@ -403,10 +502,7 @@ class DeliveryPricingService {
       ).timeout(_timeoutDuration);
       final decoded = jsonDecode(res.body);
       if (res.statusCode >= 200 && res.statusCode < 300) {
-        return {
-          'success': decoded['success'] == true,
-          'data': decoded,
-        };
+        return {'success': decoded['success'] == true, 'data': decoded};
       }
       return {
         'success': false,
@@ -414,9 +510,91 @@ class DeliveryPricingService {
         'data': decoded is Map<String, dynamic> ? decoded : null,
       };
     } on TimeoutException {
-      return {'success': false, 'message': 'Fee calculation timed out after 30s. Please retry.'};
+      return {
+        'success': false,
+        'message': 'Fee calculation timed out after 30s. Please retry.',
+      };
     } catch (e) {
       return {'success': false, 'message': 'Error: $e'};
+    }
+  }
+
+  Map<String, dynamic>? _tryDecodeJsonMap(String body) {
+    final trimmed = body.trimLeft();
+    if (trimmed.isEmpty || trimmed.startsWith('<')) {
+      return null;
+    }
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, dynamic>) {
+        return decoded;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<Map<String, dynamic>> previewUrgentDelivery({
+    double? latitude,
+    double? longitude,
+    double? orderAmount,
+  }) async {
+    try {
+      final url = Uri.parse(
+        '${AppConstants.apiBaseUrl}/api/billing/delivery/urgent-preview/',
+      );
+      final body = <String, dynamic>{
+        'delivery_latitude': ?latitude,
+        'delivery_longitude': ?longitude,
+        'order_amount': ?orderAmount,
+      };
+      final res = await ApiClient.post(
+        url,
+        headers: await _authHeaders(),
+        body: jsonEncode(body),
+      ).timeout(_timeoutDuration);
+
+      final contentType = (res.headers['content-type'] ?? '').toLowerCase();
+      final decoded = contentType.contains('text/html')
+          ? null
+          : _tryDecodeJsonMap(res.body);
+
+      if (decoded == null) {
+        if (res.statusCode == 404) {
+          return {
+            'success': false,
+            'message':
+                'Urgent delivery pricing endpoint is not available on the server yet. Please continue with standard delivery.',
+          };
+        }
+        return {
+          'success': false,
+          'message':
+              'Urgent delivery service returned an unexpected response (HTTP ${res.statusCode}). Please retry.',
+        };
+      }
+
+      if (res.statusCode >= 200 &&
+          res.statusCode < 300 &&
+          decoded['success'] == true) {
+        return {'success': true, 'data': decoded};
+      }
+      return {
+        'success': false,
+        'message':
+            decoded['message']?.toString() ??
+            'Unable to calculate urgent delivery fee.',
+      };
+    } on TimeoutException {
+      return {
+        'success': false,
+        'message': 'Urgent fee calculation timed out. Please retry.',
+      };
+    } catch (e) {
+      return {
+        'success': false,
+        'message':
+            'Unable to calculate urgent delivery fee. Please check your connection and retry.',
+      };
     }
   }
 }

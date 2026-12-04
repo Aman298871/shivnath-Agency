@@ -357,6 +357,13 @@ class OrderSerializer(serializers.ModelSerializer):
     fulfilling_entity = serializers.SerializerMethodField()
     customer_status_display = serializers.SerializerMethodField()
     customer_status_message = serializers.SerializerMethodField()
+    payment_transactions = serializers.SerializerMethodField()
+    refund_transactions = serializers.SerializerMethodField()
+    total_refunded = serializers.SerializerMethodField()
+    payment_status_history = serializers.SerializerMethodField()
+    can_cancel = serializers.SerializerMethodField()
+    cancellation_locked_reason = serializers.SerializerMethodField()
+    cancelled_by_name = serializers.SerializerMethodField()
 
     class Meta:
         model = Order
@@ -425,6 +432,11 @@ class OrderSerializer(serializers.ModelSerializer):
             'delivery_distance_km',
             'delivery_latitude',
             'delivery_longitude',
+            'is_urgent',
+            'urgent_delivery_fee',
+            'urgent_distance_km',
+            'urgent_slab_label',
+            'urgent_pricing_rule',
             'is_gst_requested',
             'gstin',
             'gst_legal_name',
@@ -462,6 +474,15 @@ class OrderSerializer(serializers.ModelSerializer):
             'payment_status',
             'payment',
             'payment_display',
+            'payment_transactions',
+            'refund_transactions',
+            'total_refunded',
+            'payment_status_history',
+            'can_cancel',
+            'cancellation_locked_reason',
+            'cancelled_at',
+            'cancelled_by_name',
+            'cancellation_reason',
 
             'created_by',
             'created_by_name',
@@ -497,6 +518,11 @@ class OrderSerializer(serializers.ModelSerializer):
             'delivery_distance_km',
             'delivery_latitude',
             'delivery_longitude',
+            'is_urgent',
+            'urgent_delivery_fee',
+            'urgent_distance_km',
+            'urgent_slab_label',
+            'urgent_pricing_rule',
             'is_gst_requested',
             'gstin',
             'gst_legal_name',
@@ -534,6 +560,9 @@ class OrderSerializer(serializers.ModelSerializer):
             return None
 
     def get_payment_status(self, obj):
+        raw = (getattr(obj, 'payment_status', '') or '').lower().strip()
+        if raw in ['refund_initiated', 'partially_refunded', 'refunded', 'failed', 'initiated']:
+            return raw
         if getattr(obj, 'order_source', '') == 'WATER_WALLET_REDEMPTION':
             return 'paid'
         rem = getattr(obj, 'remaining_payable_amount', None)
@@ -545,30 +574,39 @@ class OrderSerializer(serializers.ModelSerializer):
                 return 'paid'
             if inv.amount_paid and inv.amount_paid > Decimal('0.00'):
                 return 'partial'
-        raw = getattr(obj, 'payment_status', '').lower()
         if raw == 'paid' or getattr(obj, 'payment', '').lower() == 'paid':
             return 'paid'
         if raw == 'partial':
             return 'partial'
-        return 'pending'
+        return raw or 'pending'
 
     def get_payment(self, obj):
         return self.get_payment_status(obj)
 
     def get_amount_paid(self, obj):
-        if getattr(obj, 'payment_status', '').lower() == 'paid':
+        ps = self.get_payment_status(obj)
+        if ps in ['refunded', 'failed', 'initiated', 'pending']:
+            inv = self._get_invoice(obj)
+            if inv:
+                return float(inv.amount_paid or 0.0)
+            return 0.0
+        if ps == 'paid':
+            inv = self._get_invoice(obj)
+            if inv:
+                return float(inv.grand_total or 0.0)
             return float(obj.grand_total or obj.amount or 0.0)
         inv = self._get_invoice(obj)
         if inv:
-            if inv.status == 'PAID' or (inv.grand_total > Decimal('0.00') and (inv.grand_total - (inv.amount_paid or Decimal('0.00'))) <= Decimal('0.05')):
-                return float(inv.grand_total)
             return float(inv.amount_paid or 0.0)
         return 0.0
 
     def get_outstanding_balance(self, obj):
-        if getattr(obj, 'payment_status', '').lower() == 'paid' or getattr(obj, 'order_source', '') == 'WATER_WALLET_REDEMPTION':
+        ps = self.get_payment_status(obj)
+        if ps == 'paid' or getattr(obj, 'order_source', '') == 'WATER_WALLET_REDEMPTION':
             return 0.0
-        if getattr(obj, 'status', '').lower() in ['cancelled', 'order_placement', 'created']:
+        if getattr(obj, 'status', '').lower() in ['cancelled', 'rejected']:
+            return 0.0
+        if ps == 'refunded':
             return 0.0
         rem = getattr(obj, 'remaining_payable_amount', None)
         if rem is not None and rem <= Decimal('0.00') and ((getattr(obj, 'points_discount_amount', 0) or 0) > 0 or (getattr(obj, 'wallet_amount_debited', 0) or 0) > 0):
@@ -580,9 +618,87 @@ class OrderSerializer(serializers.ModelSerializer):
             return float(inv.outstanding_balance)
         if rem is not None and ((getattr(obj, 'points_discount_amount', 0) or 0) > 0 or (getattr(obj, 'wallet_amount_debited', 0) or 0) > 0):
             return float(rem)
-        if getattr(obj, 'status', '').lower() == 'delivered':
-            return float(obj.grand_total or obj.amount or 0.0)
-        return 0.0
+        return float(obj.grand_total or obj.amount or 0.0)
+
+    def get_payment_transactions(self, obj):
+        inv = self._get_invoice(obj)
+        if not inv:
+            return []
+        txns = inv.payments.all().order_by('-payment_date', '-id')
+        grand = float(inv.grand_total or 0.0)
+        return [
+            {
+                'id': t.id,
+                'transaction_number': t.transaction_number,
+                'transaction_type': t.transaction_type,
+                'payment_method': t.payment_method,
+                'amount_paid': float(t.amount_paid or 0.0),
+                'refund_amount': float(t.refund_amount or 0.0),
+                'refund_reason': t.refund_reason,
+                'refund_reference': t.refund_reference,
+                'refunded_at': t.refunded_at.isoformat() if t.refunded_at else None,
+                'reference_number': t.reference_number or t.razorpay_payment_id or '',
+                'razorpay_order_id': t.razorpay_order_id,
+                'razorpay_payment_id': t.razorpay_payment_id,
+                'payment_status': t.payment_status,
+                'payment_date': t.payment_date.isoformat() if t.payment_date else None,
+                'notes': t.notes,
+                'remaining_balance_snapshot': max(0.0, grand - float(inv.amount_paid or 0.0)),
+            }
+            for t in txns
+        ]
+
+    def get_refund_transactions(self, obj):
+        return [t for t in self.get_payment_transactions(obj) if t.get('transaction_type') == 'REFUND']
+
+    def get_total_refunded(self, obj):
+        inv = self._get_invoice(obj)
+        if not inv:
+            return 0.0
+        return float(
+            sum(
+                (t.refund_amount for t in inv.payments.filter(transaction_type='REFUND', payment_status='REFUNDED')),
+                Decimal('0.00'),
+            )
+        )
+
+    def get_payment_status_history(self, obj):
+        try:
+            from billing.models import PaymentStatusHistory
+            qs = PaymentStatusHistory.objects.filter(order=obj).select_related('changed_by').order_by('created_at', 'id')
+            return [
+                {
+                    'id': h.id,
+                    'old_status': h.old_status,
+                    'new_status': h.new_status,
+                    'amount': float(h.amount or 0.0),
+                    'remaining_balance': float(h.remaining_balance or 0.0),
+                    'changed_by_name': (h.changed_by.get_full_name() or h.changed_by.username) if h.changed_by else 'System / Gateway',
+                    'notes': h.notes,
+                    'created_at': h.created_at.isoformat() if h.created_at else None,
+                }
+                for h in qs
+            ]
+        except Exception:
+            return []
+
+    def get_can_cancel(self, obj):
+        st = (obj.status or '').lower().strip()
+        return st in {
+            'order_placement', 'pending', 'placed', 'created',
+            'plant_approval', 'invoice_generated', 'preparing', 'manufacturing', 'on_hold',
+        }
+
+    def get_cancellation_locked_reason(self, obj):
+        st = (obj.status or '').lower().strip()
+        if st in {'dispatch', 'out_for_delivery', 'delivered', 'payment_collection'}:
+            return 'Your order has already been dispatched and can no longer be cancelled.'
+        return ''
+
+    def get_cancelled_by_name(self, obj):
+        if obj.cancelled_by:
+            return obj.cancelled_by.get_full_name() or obj.cancelled_by.username
+        return ''
 
     def get_outstanding_amount(self, obj):
         return self.get_outstanding_balance(obj)

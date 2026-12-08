@@ -68,6 +68,8 @@ from .views import (
     AdminZoneManagementView,
     AdminZoneDetailView,
     AdminZoneAreaManagementView,
+    RefillReminderListUpdateAPIView,
+    RefillReminderCreateOrderAPIView,
 )
 from .customer_views import (
     AdminCustomerListView,
@@ -481,5 +483,15 @@ urlpatterns = [
         'audit-logs/',
         AdminAuditLogListView.as_view(),
         name='admin_audit_logs'
+    ),
+    path(
+        'refill-reminders/',
+        RefillReminderListUpdateAPIView.as_view(),
+        name='admin_refill_reminders'
+    ),
+    path(
+        'refill-reminders/<int:cycle_id>/create-order/',
+        RefillReminderCreateOrderAPIView.as_view(),
+        name='admin_refill_reminder_create_order'
     ),
 ]

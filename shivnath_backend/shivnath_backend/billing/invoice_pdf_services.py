@@ -236,12 +236,12 @@ def generate_thermal_invoice_html(invoice, width='80mm', paper_width_mm=None):
         if order.serving_franchise and order.serving_franchise.user and hasattr(order.serving_franchise.user, 'profile'):
             franchise_phone = order.serving_franchise.user.profile.phone or ""
     elif order_source in ['WATER_WALLET', 'WATER_WALLET_REDEMPTION']:
-        order_source_label = "Direct Shivnath Order (Water Wallet Redemption)"
+        order_source_label = "Direct SHIVNATH AGENCIES Order (Water Wallet Redemption)"
         franchise_name = ""
         franchise_code = ""
         franchise_phone = ""
     else:
-        order_source_label = "Direct Shivnath Order (Central Plant Dispatch)"
+        order_source_label = "Direct SHIVNATH AGENCIES Order (Central Plant Dispatch)"
         franchise_name = ""
         franchise_code = ""
         franchise_phone = ""
@@ -379,7 +379,7 @@ def generate_thermal_invoice_html(invoice, width='80mm', paper_width_mm=None):
     else:
         fulfillment_block = f"""
         <div style="background: #f0f9ff; border: 1px solid #bae6fd; padding: 4px; border-radius: 4px; margin: 4px 0;">
-            <div><strong>Order Source: Direct Shivnath</strong> ({html.escape(order_source_label)})</div>
+            <div><strong>Order Source: Direct SHIVNATH AGENCIES</strong> ({html.escape(order_source_label)})</div>
             <div><strong>Fulfillment Entity:</strong> Shivnath Agency Central Plant (Raipur)</div>
         </div>
         """
@@ -656,12 +656,12 @@ def generate_pure_pdf_document(invoice):
         if order.serving_franchise and order.serving_franchise.user and hasattr(order.serving_franchise.user, 'profile'):
             franchise_phone = order.serving_franchise.user.profile.phone or ""
     elif order_source in ['WATER_WALLET', 'WATER_WALLET_REDEMPTION']:
-        order_source_label = "Direct Shivnath (Water Wallet Redemption)"
+        order_source_label = "Direct SHIVNATH AGENCIES (Water Wallet Redemption)"
         franchise_name = ""
         franchise_code = ""
         franchise_phone = ""
     else:
-        order_source_label = "Direct Shivnath (Central Plant Dispatch)"
+        order_source_label = "Direct SHIVNATH AGENCIES (Central Plant Dispatch)"
         franchise_name = ""
         franchise_code = ""
         franchise_phone = ""

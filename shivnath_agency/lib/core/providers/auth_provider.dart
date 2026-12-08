@@ -48,8 +48,8 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> initialize() async {
-    if (_initialized) return;
+  Future<void> initialize({bool force = false}) async {
+    if (_initialized && !force) return;
     _isLoading = true;
     notifyListeners();
 

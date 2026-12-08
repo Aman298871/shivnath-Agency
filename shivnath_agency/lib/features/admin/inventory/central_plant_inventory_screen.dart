@@ -43,79 +43,7 @@ class _CentralPlantInventoryScreenState
   List<Map<String, dynamic>> _rawMaterials = [];
   List<Map<String, dynamic>> _dealerRequests = [];
   List<ProductModel> _products = [];
-
-  List<ProductModel> get _officialFallbackProducts => [
-    const ProductModel(
-      id: '2',
-      name: 'Shivnath 200ml Event Bottle',
-      sku: 'SHV-200',
-      category: 'Water Bottles',
-      size: '200 ML',
-      price: 5.0,
-      unit: 'Bottle',
-      image: '',
-      stock: 500,
-      description: '200ml packaged pure drinking water',
-      shelfLifeDays: 180,
-      status: 'Active',
-    ),
-    const ProductModel(
-      id: '3',
-      name: 'Shivnath 250ml Mini Bottle',
-      sku: 'SHV-250',
-      category: 'Water Bottles',
-      size: '250 ML',
-      price: 6.0,
-      unit: 'Bottle',
-      image: '',
-      stock: 500,
-      description: '250ml packaged drinking water',
-      shelfLifeDays: 180,
-      status: 'Active',
-    ),
-    const ProductModel(
-      id: '4',
-      name: 'Shivnath 500ml Travel Bottle',
-      sku: 'SHV-500',
-      category: 'Water Bottles',
-      size: '500 ML',
-      price: 10.0,
-      unit: 'Bottle',
-      image: '',
-      stock: 500,
-      description: '500ml pure natural mineral water bottle',
-      shelfLifeDays: 180,
-      status: 'Active',
-    ),
-    const ProductModel(
-      id: '5',
-      name: 'Shivnath 1 Litre Premium Mineral Bottle',
-      sku: 'SHV-1L',
-      category: 'Water Bottles',
-      size: '1 Litre',
-      price: 20.0,
-      unit: 'Bottle',
-      image: '',
-      stock: 500,
-      description: '1 Litre table water bottle with 7-stage RO + UV',
-      shelfLifeDays: 180,
-      status: 'Active',
-    ),
-    const ProductModel(
-      id: '6',
-      name: 'Shivnath 20 Litre Dispenser Jar',
-      sku: 'SHV-20L',
-      category: 'Water Jars',
-      size: '20 Litre Jar',
-      price: 60.0,
-      unit: 'Jar',
-      image: '',
-      stock: 500,
-      description: '20 Litre purified packaged drinking water jar',
-      shelfLifeDays: 45,
-      status: 'Active',
-    ),
-  ];
+  String? _productsLoadError;
 
   @override
   void initState() {
@@ -188,26 +116,25 @@ class _CentralPlantInventoryScreenState
         _dealerRequests = List<Map<String, dynamic>>.from(reqRes['data']);
       }
 
-      // 4. Products - fetch active products directly from Product Master
+      // 4. Products - fetch active products directly from authoritative Product Master (never inject fake stock)
       List<ProductModel> fetchedList = [];
-      if (pRes['parsed_products'] is List<ProductModel> && (pRes['parsed_products'] as List).isNotEmpty) {
-        fetchedList = List<ProductModel>.from(pRes['parsed_products']);
+      if (pRes['success'] == true && pRes['parsed_products'] is List<ProductModel>) {
+        fetchedList = List<ProductModel>.from(pRes['parsed_products'])
+            .where((p) => p.status.toLowerCase() == 'active')
+            .toList();
+        _productsLoadError = null;
       } else {
-        fetchedList = ProductRepository.cachedProducts.where((p) => p.status.toLowerCase() == 'active').toList();
-      }
-
-      const officialSkus = {'SHV-200', 'SHV-250', 'SHV-500', 'SHV-1L', 'SHV-20L'};
-      final Map<String, ProductModel> uniqueMap = {};
-      for (final p in fetchedList) {
-        final sku = p.sku.toUpperCase();
-        if (officialSkus.contains(sku) && !uniqueMap.containsKey(sku)) {
-          uniqueMap[sku] = p;
+        _productsLoadError = pRes['message']?.toString() ?? 'Failed to load products from Product Master.';
+        if (mounted) {
+          AppToast.error(context, _productsLoadError!, title: 'Product Master Sync Failed');
         }
       }
-      for (final fallback in _officialFallbackProducts) {
-        final sku = fallback.sku.toUpperCase();
-        if (!uniqueMap.containsKey(sku)) {
-          uniqueMap[sku] = fallback;
+
+      final Map<String, ProductModel> uniqueMap = {};
+      for (final p in fetchedList) {
+        final key = p.sku.isNotEmpty ? p.sku.toUpperCase() : p.id;
+        if (!uniqueMap.containsKey(key)) {
+          uniqueMap[key] = p;
         }
       }
 
@@ -222,7 +149,8 @@ class _CentralPlantInventoryScreenState
       finalList.sort((a, b) {
         final rA = skuRank[a.sku.toUpperCase()] ?? 99;
         final rB = skuRank[b.sku.toUpperCase()] ?? 99;
-        return rA.compareTo(rB);
+        if (rA != rB) return rA.compareTo(rB);
+        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
       });
       _products = finalList;
 

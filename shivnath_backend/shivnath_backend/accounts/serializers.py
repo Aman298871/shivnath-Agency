@@ -721,31 +721,36 @@ class LoginSerializer(serializers.Serializer):
             else:
                 query |= Q(id=num)
 
-        user_object = User.objects.filter(query).distinct().first()
+        # Prioritize exact username match first (usernames are unique), then fallback to email/phone/code candidates
+        user_object = User.objects.filter(username__iexact=raw_identifier).first()
+        candidates = [user_object] if user_object else list(User.objects.filter(query).distinct()[:10])
 
-        if not user_object:
+        if not candidates:
             raise serializers.ValidationError({
                 'email': 'No account found with these credentials.'
             })
 
-        # Attempt standard Django authentication
-        user = authenticate(
-            username=user_object.username,
-            password=password
-        )
+        user = None
+        inactive_match = False
+        for candidate in candidates:
+            auth_user = authenticate(username=candidate.username, password=password)
+            if auth_user is None and candidate.check_password(password):
+                auth_user = candidate
+            if auth_user is not None:
+                if not auth_user.is_active:
+                    inactive_match = True
+                    continue
+                user = auth_user
+                break
 
-        # Fallback to direct check_password if backend specific check is required
-        if user is None and user_object.check_password(password):
-            user = user_object
+        if user is None and inactive_match:
+            raise serializers.ValidationError({
+                'detail': 'Your account is inactive. Please contact administration.'
+            })
 
         if user is None:
             raise serializers.ValidationError({
                 'password': 'Incorrect password.'
-            })
-
-        if not user.is_active:
-            raise serializers.ValidationError({
-                'detail': 'Your account is inactive. Please contact administration.'
             })
 
         profile, _ = UserProfile.objects.get_or_create(

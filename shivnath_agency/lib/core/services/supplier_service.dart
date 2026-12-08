@@ -191,6 +191,70 @@ class SupplierService {
     }
   }
 
+  Future<Map<String, dynamic>> getPurchaseOrders({int? supplierId}) async {
+    try {
+      final q = supplierId != null ? '?supplier_id=$supplierId' : '';
+      final response = await _client.get(
+        Uri.parse('$baseUrl/api/suppliers/purchase-orders/$q'),
+        headers: await _headers(),
+      );
+      return _decode(response);
+    } catch (e) {
+      return {'success': false, 'message': 'Unable to load purchase orders.'};
+    }
+  }
+
+  Future<Map<String, dynamic>> createPurchaseOrder(Map<String, dynamic> payload) async {
+    try {
+      final response = await _client.post(
+        Uri.parse('$baseUrl/api/suppliers/purchase-orders/'),
+        headers: await _headers(),
+        body: jsonEncode(payload),
+      );
+      return _decode(response);
+    } catch (e) {
+      return {'success': false, 'message': 'Unable to create purchase order.'};
+    }
+  }
+
+  Future<Map<String, dynamic>> receivePurchaseOrder(int poId, List<Map<String, dynamic>> items) async {
+    try {
+      final response = await _client.post(
+        Uri.parse('$baseUrl/api/suppliers/purchase-orders/$poId/receive/'),
+        headers: await _headers(),
+        body: jsonEncode({'items': items}),
+      );
+      return _decode(response);
+    } catch (e) {
+      return {'success': false, 'message': 'Unable to receive purchase order.'};
+    }
+  }
+
+  Future<Map<String, dynamic>> recordPoPayment(int poId, Map<String, dynamic> payload) async {
+    try {
+      final response = await _client.post(
+        Uri.parse('$baseUrl/api/suppliers/purchase-orders/$poId/payments/'),
+        headers: await _headers(),
+        body: jsonEncode(payload),
+      );
+      return _decode(response);
+    } catch (e) {
+      return {'success': false, 'message': 'Unable to record supplier payment.'};
+    }
+  }
+
+  Future<Map<String, dynamic>> getSupplierLedger(int supplierId) async {
+    try {
+      final response = await _client.get(
+        Uri.parse('$baseUrl/api/suppliers/$supplierId/ledger/'),
+        headers: await _headers(),
+      );
+      return _decode(response);
+    } catch (e) {
+      return {'success': false, 'message': 'Unable to load supplier ledger.'};
+    }
+  }
+
   //==========================
   // RESPONSE
   //==========================

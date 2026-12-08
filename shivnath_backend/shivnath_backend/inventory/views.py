@@ -812,9 +812,14 @@ class ProductionBatchCollectionAPIView(views.APIView):
         return [IsStockManagerOrAdmin()]
 
     def post(self, request, pk):
+        peti_qty = request.data.get('peti_collected') or request.data.get('peti_quantity')
         qty = request.data.get('quantity_collected') or request.data.get('quantity')
+        if peti_qty not in (None, ''):
+            batch_obj = ProductionBatch.objects.filter(pk=pk).first()
+            upb = max(1, int(getattr(batch_obj, 'units_per_box', 24) or 24))
+            qty = int(peti_qty) * upb
         if not qty:
-            return Response({'error': 'quantity_collected is required.'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': 'quantity_collected or peti_collected is required.'}, status=status.HTTP_400_BAD_REQUEST)
 
         client_name = request.data.get('client_name')
         notes = request.data.get('notes')
@@ -2114,12 +2119,93 @@ class DailyBusinessReportAPIView(views.APIView):
 
         total_orders_booking_value = orders_qs.exclude(status__in=['Cancelled', 'CANCELLED', 'cancelled']).aggregate(t=Sum('grand_total'))['t'] or orders_qs.exclude(status__in=['Cancelled', 'CANCELLED', 'cancelled']).aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
 
+        # Customer-wise Sales & Profitability
+        cust_map = {}
+        for o in orders_qs.exclude(status__in=['Cancelled', 'CANCELLED', 'cancelled']):
+            c_id = o.created_by_id
+            c_name = (
+                getattr(o, 'client_name', '')
+                or (o.created_by.get_full_name() if o.created_by and o.created_by.get_full_name() else (o.created_by.username if o.created_by else ''))
+                or o.franchise_name
+                or 'Walk-in / Direct Customer'
+            )
+            c_key = f"{c_id or 'anon'}:{c_name}"
+            if c_key not in cust_map:
+                cust_map[c_key] = {
+                    'customer_id': c_id,
+                    'customer_name': c_name,
+                    'orders_count': 0,
+                    'quantity': 0,
+                    'total_amount': 0.0,
+                    'collected_amount': 0.0,
+                    'outstanding_amount': 0.0,
+                    'estimated_cost': 0.0,
+                    'profit': 0.0,
+                }
+            entry = cust_map[c_key]
+            entry['orders_count'] += 1
+            entry['quantity'] += sum(it.quantity for it in o.items.all()) or o.items_count
+            amt = float(o.grand_total or o.amount or 0)
+            entry['total_amount'] += amt
+            paid = float(getattr(o, 'paid_amount', 0) or (amt if o.payment_status == 'paid' else 0))
+            entry['collected_amount'] += paid
+            entry['outstanding_amount'] += max(0.0, amt - paid)
+            est_cost = sum(float((getattr(it.product, 'cost_price', None) or getattr(it.product, 'dealer_transfer_price', None) or 0) * it.quantity) for it in o.items.all() if it.product)
+            entry['estimated_cost'] += est_cost
+            entry['profit'] = round(entry['total_amount'] - entry['estimated_cost'], 2)
+        customer_wise_sales_list = sorted(cust_map.values(), key=lambda x: x['total_amount'], reverse=True)
+
+        # Custom Package Sales & Expected vs Actual Profit
+        custom_batches_qs = ProductionBatch.objects.filter(
+            is_custom_batch=True,
+            created_at__date__gte=start_date,
+            created_at__date__lte=end_date,
+        ).select_related('product', 'linked_customer', 'linked_quotation', 'linked_order').order_by('-created_at')
+        custom_package_sales_list = []
+        total_expected_profit = Decimal('0.00')
+        total_actual_profit = Decimal('0.00')
+        for cb in custom_batches_qs:
+            final_val = Decimal(str(cb.final_order_amount or 0))
+            prod_c = (Decimal(str(cb.unit_production_cost or 0)) * Decimal(str(cb.quantity_produced_units or 0))).quantize(Decimal('0.01'))
+            recv_val = Decimal(str(cb.amount_received or 0))
+            exp_p = final_val - prod_c
+            # Actual profit realized proportionally or from collected minus cost
+            act_p = (recv_val - prod_c) if (cb.linked_order and cb.linked_order.status == 'delivered') or (cb.amount_received and cb.amount_received >= final_val and final_val > 0) else Decimal('0.00')
+            total_expected_profit += exp_p
+            total_actual_profit += act_p
+            custom_package_sales_list.append({
+                'id': cb.id,
+                'batch_code': cb.batch_number,
+                'package_name': cb.package_name or cb.client_name or (cb.product.name if cb.product else 'Custom Package'),
+                'client_name': cb.client_name or '',
+                'quantity_produced': cb.quantity_produced_units,
+                'total_boxes': cb.total_boxes,
+                'units_per_box': cb.units_per_box,
+                'total_production_cost': float(prod_c),
+                'final_order_amount': float(final_val),
+                'amount_received': float(recv_val),
+                'balance_due': float(max(Decimal('0.00'), final_val - recv_val)),
+                'expected_profit': float(exp_p),
+                'actual_profit': float(act_p),
+                'status': cb.custom_workflow_status or cb.status,
+                'linked_quotation_id': cb.linked_quotation_id,
+                'linked_order_id': cb.linked_order_id,
+                'produced_at': cb.created_at.strftime('%d %b %Y') if cb.created_at else '',
+            })
+
+        pending_orders_list = [
+            o_row for o_row in customer_orders
+            if str(o_row.get('status', '')).lower() not in ('delivered', 'cancelled', 'rejected')
+        ]
+
         summary_data = {
             'total_order_amount': float(total_orders_booking_value),
             'total_booking_value': float(total_orders_booking_value),
             'gross_revenue': float(agg_gross),
             'total_revenue': float(agg_gross),
             'gross_profit': float(gross_profit),
+            'expected_profit': float(total_expected_profit + gross_profit),
+            'actual_profit': float(agg_net),
             'collected_amount': float(total_collected),
             'pending_amount': float(total_outstanding),
             'direct_company_revenue': float(direct_rev),
@@ -2259,7 +2345,11 @@ class DailyBusinessReportAPIView(views.APIView):
             },
             'product_wise': product_wise_list,
             'monthly_sales': monthly_sales_list,
+            'customer_orders': customer_orders,
             'customer_activity': customer_orders,
+            'customer_wise_sales': customer_wise_sales_list,
+            'custom_package_sales': custom_package_sales_list,
+            'pending_orders': pending_orders_list,
             'franchise_activity': franchise_activity,
             'lead_activity': lead_activity,
             'reports': reports_data,
@@ -2456,6 +2546,728 @@ class PendingStockExpiryAlertActionView(APIView):
             })
 
         return Response({'success': False, 'message': f'Unsupported action: {action}'}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class ProductionBatchCreateQuotationAPIView(views.APIView):
+    """
+    POST /api/inventory/production-batches/<pk>/create-quotation/
+    Generates and links a Quotation from a Custom Branded ProductionBatch.
+    """
+    permission_classes = [IsAdminRole]
+
+    def post(self, request, pk):
+        from decimal import Decimal
+        from django.utils import timezone
+        from chat.models import Quotation
+
+        try:
+            batch = ProductionBatch.objects.select_related('product', 'linked_customer', 'linked_quotation').get(pk=pk)
+        except ProductionBatch.DoesNotExist:
+            return Response({'success': False, 'error': 'Production batch not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        if batch.linked_quotation and not request.data.get('force_new'):
+            return Response({
+                'success': True,
+                'already_linked': True,
+                'quotation_id': batch.linked_quotation.id,
+                'quotation_number': batch.linked_quotation.quotation_number,
+                'message': f'Batch {batch.batch_number} is already linked to Quotation {batch.linked_quotation.quotation_number}.',
+                'batch': ProductionBatchSerializer(batch).data,
+            })
+
+        qty = int(batch.quantity_produced_units or 0)
+        total_price = Decimal(str(batch.total_order_amount or 0))
+        discount_amt = Decimal(str(batch.discount_amount or 0))
+        taxable = max(Decimal('0.00'), total_price - discount_amt)
+        gst_rate = Decimal(str(batch.gst_rate or 0))
+        gst_amt = Decimal(str(batch.gst_amount or 0))
+        half_rate = (gst_rate / Decimal('2')).quantize(Decimal('0.01'))
+        half_tax = (gst_amt / Decimal('2')).quantize(Decimal('0.01'))
+        final_amt = Decimal(str(batch.final_order_amount or (taxable + gst_amt)))
+
+        client_label = batch.client_name or 'Custom Client'
+        pkg_label = batch.package_name or (batch.product.name if batch.product else 'Custom Branded Package')
+        qty_tier = (
+            f"{qty} Units ({batch.total_boxes} Boxes × {batch.units_per_box}/box)"
+            if (batch.total_boxes and batch.units_per_box)
+            else f"{qty} Units"
+        )
+
+        specs_lines = []
+        if batch.bottle_type or batch.bottle_size or batch.bottle_specification:
+            specs_lines.append(f"Bottle: {batch.bottle_type} {batch.bottle_size} {batch.bottle_specification}".strip())
+        if batch.cap_specification:
+            specs_lines.append(f"Cap: {batch.cap_specification}")
+        if batch.label_requirement:
+            specs_lines.append(f"Label: {batch.label_requirement}")
+        if batch.packaging_type or batch.carton_type or batch.packaging_requirement:
+            specs_lines.append(f"Packaging: {batch.packaging_type} / {batch.carton_type} / {batch.packaging_requirement}".strip(' /'))
+        if batch.printing_requirement:
+            specs_lines.append(f"Printing: {batch.printing_requirement}")
+
+        total_prod_cost = (Decimal(str(batch.unit_production_cost or 0)) * Decimal(str(qty))).quantize(Decimal('0.01'))
+
+        quotation = Quotation.objects.create(
+            title=f"{pkg_label} — {client_label}",
+            status=request.data.get('status', 'published'),
+            quotation_type='custom',
+            product=batch.product,
+            quantity_tier=qty_tier,
+            unit_price=batch.selling_price_per_unit or Decimal('0.00'),
+            total_price=total_price,
+            discount_amount=discount_amt,
+            additional_charges=batch.additional_charges or Decimal('0.00'),
+            taxable_amount=taxable,
+            gst_rate=gst_rate,
+            cgst_rate=half_rate,
+            sgst_rate=half_rate,
+            cgst_amount=half_tax,
+            sgst_amount=half_tax,
+            total_tax=gst_amt,
+            final_amount=final_amt,
+            items_json=[{
+                'name': pkg_label,
+                'batch_code': batch.batch_number,
+                'quantity': qty,
+                'total_boxes': batch.total_boxes,
+                'units_per_box': batch.units_per_box,
+                'unit_price': float(batch.selling_price_per_unit or 0),
+                'total_price': float(total_price),
+                'gst_rate': float(gst_rate),
+                'gst_amount': float(gst_amt),
+                'final_amount': float(final_amt),
+                'specs': ' | '.join(specs_lines),
+            }],
+            financial_snapshot={
+                'source': 'custom_production_batch',
+                'batch_id': batch.id,
+                'batch_code': batch.batch_number,
+                'client_name': client_label,
+                'client_phone': batch.client_contact,
+                'client_email': batch.client_email,
+                'advance_paid': float(batch.amount_received or 0),
+                'balance_due': float(max(Decimal('0.00'), final_amt - Decimal(str(batch.amount_received or 0)))),
+                'total_production_cost': float(total_prod_cost),
+            },
+            notes="\n".join(specs_lines + ([f"Instructions: {batch.special_instructions}"] if batch.special_instructions else [])),
+            published_at=timezone.now(),
+        )
+
+        batch.linked_quotation = quotation
+        batch.save(update_fields=['linked_quotation'])
+
+        return Response({
+            'success': True,
+            'quotation_id': quotation.id,
+            'quotation_number': quotation.quotation_number,
+            'message': f'Quotation {quotation.quotation_number} created and linked to {batch.batch_number}.',
+            'batch': ProductionBatchSerializer(batch).data,
+        }, status=status.HTTP_201_CREATED)
+
+
+class NearExpiryStockAPIView(views.APIView):
+    """
+    GET /api/inventory/near-expiry-stock/
+    Returns batches with remaining stock categorized into expired, <=10 days, <=15 days, <=30 days.
+    """
+    permission_classes = [IsAdminRole]
+
+    def get(self, request):
+        from django.utils import timezone
+
+        today = timezone.now().date()
+        category = (request.query_params.get('category') or 'all').strip().lower()
+        product_id = (request.query_params.get('product_id') or '').strip()
+        batch_q = (request.query_params.get('batch_code') or request.query_params.get('search') or '').strip()
+        location = (request.query_params.get('location') or '').strip()
+
+        qs = ProductionBatch.objects.filter(
+            quantity_remaining_company__gt=0,
+            expiry_date__isnull=False,
+        ).select_related('product').order_by('expiry_date', '-created_at')
+
+        if product_id.isdigit():
+            qs = qs.filter(product_id=int(product_id))
+        if batch_q:
+            qs = qs.filter(Q(batch_number__icontains=batch_q) | Q(product__name__icontains=batch_q) | Q(client_name__icontains=batch_q))
+
+        counts = {
+            'expired': 0,
+            'expiring_7': 0,
+            'expiring_10': 0,
+            'expiring_15': 0,
+            'expiring_30': 0,
+            'safe': 0,
+            'total_at_risk_units': 0,
+            'total_at_risk_peti': 0,
+            'total_at_risk_value': 0.0,
+        }
+        items = []
+        for b in qs:
+            exp_dt = b.expiry_date
+            if not exp_dt:
+                continue
+            loc_label = 'Central Plant'
+            if location and location.lower() not in loc_label.lower():
+                continue
+            days_left = (exp_dt - today).days
+            if days_left < 0:
+                bucket = 'expired'
+                counts['expired'] += 1
+            elif days_left <= 7:
+                bucket = 'expiring_7'
+                counts['expiring_7'] += 1
+            elif days_left <= 10:
+                bucket = 'expiring_10'
+                counts['expiring_10'] += 1
+            elif days_left <= 15:
+                bucket = 'expiring_15'
+                counts['expiring_15'] += 1
+            elif days_left <= 30:
+                bucket = 'expiring_30'
+                counts['expiring_30'] += 1
+            else:
+                bucket = 'safe'
+                counts['safe'] += 1
+
+            upb = max(1, int(b.units_per_box or 24))
+            peti_rem = b.peti_remaining if b.peti_remaining else (b.quantity_remaining_company // upb)
+            peti_prod = b.peti_produced if b.peti_produced else (b.quantity_produced_units // upb)
+            peti_disp = b.peti_dispatched if b.peti_dispatched else max(0, peti_prod - peti_rem)
+
+            unit_val = float(b.selling_price_per_unit or (b.product.price if b.product else 0) or 0)
+            stock_val = round(unit_val * b.quantity_remaining_company, 2)
+            if bucket != 'safe':
+                counts['total_at_risk_units'] += b.quantity_remaining_company
+                counts['total_at_risk_peti'] += peti_rem
+                counts['total_at_risk_value'] = round(counts['total_at_risk_value'] + stock_val, 2)
+
+            if category == 'at_risk' and bucket == 'safe':
+                continue
+            if category in ('expired', 'expiring_7', 'expiring_10', 'expiring_15', 'expiring_30') and bucket != category:
+                continue
+
+            items.append({
+                'id': b.id,
+                'batch_code': b.batch_number,
+                'product_id': b.product_id,
+                'product_name': b.product.name if b.product else (b.package_name or 'Custom Batch'),
+                'sku': b.product.sku if b.product else '',
+                'warehouse_location': loc_label,
+                'manufacture_date': b.manufacture_date.isoformat() if b.manufacture_date else '',
+                'units_per_box': upb,
+                'peti_produced': peti_prod,
+                'peti_dispatched': peti_disp,
+                'peti_remaining': peti_rem,
+                'quantity_produced': b.quantity_produced_units,
+                'quantity_remaining': b.quantity_remaining_company,
+                'expiry_date': exp_dt.isoformat(),
+                'days_to_expiry': days_left,
+                'bucket': bucket,
+                'status': b.status,
+                'stock_value': stock_val,
+                'is_custom_batch': b.is_custom_batch,
+                'notes': b.special_instructions,
+            })
+
+        return Response({
+            'success': True,
+            'counts': counts,
+            'batches': items,
+        })
+
+    def post(self, request):
+        from .services import evaluate_and_dispatch_batch_expiry_alerts
+        dispatched = evaluate_and_dispatch_batch_expiry_alerts()
+        return Response({
+            'success': True,
+            'dispatched_count': len(dispatched),
+            'dispatched': dispatched,
+        })
+
+
+class NearExpiryStockClearanceAPIView(views.APIView):
+    """
+    POST /api/inventory/near-expiry-stock/<pk>/clearance/
+    Authorized clearance / write-off with mandatory reason and ledger audit trail.
+    Never silently deletes stock.
+    """
+    permission_classes = [IsAdminRole]
+
+    def post(self, request, pk):
+        from decimal import Decimal
+        from django.db import transaction
+
+        action = (request.data.get('action') or '').strip().upper()
+        reason = (request.data.get('reason') or '').strip()
+        qty = request.data.get('quantity')
+
+        if action not in ('DISCOUNT_CLEARANCE', 'WRITE_OFF_EXPIRED', 'WRITE_OFF_DAMAGED'):
+            return Response({'success': False, 'error': 'Invalid action. Use DISCOUNT_CLEARANCE, WRITE_OFF_EXPIRED, or WRITE_OFF_DAMAGED.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not reason:
+            return Response({'success': False, 'error': 'A mandatory reason is required for stock clearance or write-off.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            try:
+                batch = ProductionBatch.objects.select_for_update().select_related('product').get(pk=pk)
+            except ProductionBatch.DoesNotExist:
+                return Response({'success': False, 'error': 'Batch not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+            if action == 'DISCOUNT_CLEARANCE':
+                discount_pct = request.data.get('discount_percent') or 0
+                note_entry = f"[CLEARANCE {discount_pct}%] {reason} (by {request.user.username})"
+                batch.special_instructions = f"{batch.special_instructions}\n{note_entry}".strip() if batch.special_instructions else note_entry
+                batch.save(update_fields=['special_instructions'])
+                InventoryTransactionLedger.objects.create(
+                    product=batch.product,
+                    production_batch=batch,
+                    location_type='COMPANY_WAREHOUSE',
+                    material_type='FINISHED_GOODS',
+                    transaction_type='ADJUSTMENT',
+                    quantity=Decimal('0.00'),
+                    balance_after=Decimal(batch.quantity_remaining_company),
+                    unit_cost_or_price=batch.unit_production_cost or Decimal('0.00'),
+                    reference_type='EXPIRY_CLEARANCE',
+                    reference_id=batch.batch_number,
+                    notes=note_entry,
+                    actor=request.user,
+                )
+                return Response({
+                    'success': True,
+                    'message': f'Clearance discount ({discount_pct}%) recorded for batch {batch.batch_number}.',
+                    'batch': ProductionBatchSerializer(batch).data,
+                })
+
+            # Write-off
+            try:
+                write_off_qty = int(qty if qty is not None else batch.quantity_remaining_company)
+            except (TypeError, ValueError):
+                return Response({'success': False, 'error': 'Invalid write-off quantity.'}, status=status.HTTP_400_BAD_REQUEST)
+
+            if write_off_qty <= 0 or write_off_qty > batch.quantity_remaining_company:
+                return Response({
+                    'success': False,
+                    'error': f'Write-off quantity must be between 1 and {batch.quantity_remaining_company}.',
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+            upb = max(1, int(batch.units_per_box or 24))
+            peti_wo = write_off_qty // upb if (write_off_qty >= upb and upb > 0) else 0
+            batch.quantity_remaining_company -= write_off_qty
+            if peti_wo > 0:
+                batch.peti_remaining = max(0, (batch.peti_remaining or 0) - peti_wo)
+            if action == 'WRITE_OFF_EXPIRED':
+                batch.quantity_expired = (batch.quantity_expired or 0) + write_off_qty
+                batch.peti_expired = (batch.peti_expired or 0) + peti_wo
+                if batch.quantity_remaining_company == 0:
+                    batch.status = 'EXPIRED'
+            else:
+                batch.quantity_damaged = (batch.quantity_damaged or 0) + write_off_qty
+                batch.peti_damaged = (batch.peti_damaged or 0) + peti_wo
+            note_entry = f"[{action} -{write_off_qty} units] {reason} (by {request.user.username})"
+            batch.special_instructions = f"{batch.special_instructions}\n{note_entry}".strip() if batch.special_instructions else note_entry
+            batch.save(update_fields=['quantity_remaining_company', 'quantity_expired', 'quantity_damaged', 'peti_remaining', 'peti_expired', 'peti_damaged', 'status', 'special_instructions'])
+
+            if batch.product:
+                batch.product.stock = max(0, (batch.product.stock or 0) - write_off_qty)
+                batch.product.save(update_fields=['stock'])
+
+            ledger_type = 'EXPIRED' if action == 'WRITE_OFF_EXPIRED' else 'DAMAGE'
+            InventoryTransactionLedger.objects.create(
+                product=batch.product,
+                production_batch=batch,
+                location_type='COMPANY_WAREHOUSE',
+                material_type='FINISHED_GOODS',
+                transaction_type=ledger_type,
+                quantity=-Decimal(write_off_qty),
+                balance_after=Decimal(batch.quantity_remaining_company),
+                unit_cost_or_price=batch.unit_production_cost or Decimal('0.00'),
+                reference_type='EXPIRY_WRITE_OFF',
+                reference_id=batch.batch_number,
+                notes=note_entry,
+                actor=request.user,
+            )
+
+            return Response({
+                'success': True,
+                'message': f'Wrote off {write_off_qty} units from batch {batch.batch_number} ({ledger_type}).',
+                'batch': ProductionBatchSerializer(batch).data,
+            })
+
+
+class StockMovementAPIView(views.APIView):
+    """
+    POST /api/inventory/stock-movement/
+    Simple employee-friendly Stock In (Product Aaya) and Stock Out (Product Gaya) endpoint.
+    Supports Peti/Box or Individual Units for Products and Raw Materials.
+    Prevents negative stock unless allow_negative=True by super_admin/admin.
+    """
+    def get_permissions(self):
+        return [IsStockManagerOrAdmin()]
+
+    def post(self, request):
+        from decimal import Decimal
+        from django.db import transaction
+        from products.models import Product
+
+        movement_type = (request.data.get('movement_type') or '').strip().upper()
+        entity_type = (request.data.get('entity_type') or 'PRODUCT').strip().upper()
+        entity_id = request.data.get('entity_id')
+        unit_mode = (request.data.get('unit_mode') or 'PETI').strip().upper()
+        reason = (request.data.get('reason') or '').strip()
+        supplier_name = (request.data.get('supplier_name') or '').strip()
+        reference = (request.data.get('reference') or '').strip()
+        notes = (request.data.get('notes') or '').strip()
+        allow_negative = bool(request.data.get('allow_negative', False))
+
+        if movement_type not in ('STOCK_IN', 'STOCK_OUT'):
+            return Response({'success': False, 'error': 'movement_type must be STOCK_IN or STOCK_OUT.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            raw_qty = Decimal(str(request.data.get('quantity') or 0))
+        except Exception:
+            raw_qty = Decimal('0')
+        if raw_qty <= 0:
+            return Response({'success': False, 'error': 'Quantity must be greater than zero.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if movement_type == 'STOCK_OUT' and not reason:
+            return Response({'success': False, 'error': 'Please select a reason for issuing/removing stock.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            if entity_type == 'RAW_MATERIAL':
+                try:
+                    rm = RawMaterial.objects.select_for_update().get(pk=entity_id)
+                except RawMaterial.DoesNotExist:
+                    return Response({'success': False, 'error': 'Raw material not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+                prev_stock = Decimal(str(rm.current_stock or 0))
+                if movement_type == 'STOCK_OUT' and raw_qty > prev_stock and not allow_negative:
+                    return Response({
+                        'success': False,
+                        'error': f'Insufficient stock for {rm.name}. Available: {prev_stock}, requested: {raw_qty}.',
+                    }, status=status.HTTP_400_BAD_REQUEST)
+
+                delta = raw_qty if movement_type == 'STOCK_IN' else -raw_qty
+                new_stock = prev_stock + delta
+                rm.current_stock = new_stock
+                rm.save(update_fields=['current_stock'])
+
+                ledger = InventoryTransactionLedger.objects.create(
+                    transaction_type='PURCHASE_IN' if movement_type == 'STOCK_IN' else 'ADJUSTMENT',
+                    material_type='RAW_MATERIAL',
+                    location_type='COMPANY_WAREHOUSE',
+                    raw_material=rm,
+                    quantity=delta,
+                    balance_after=new_stock,
+                    unit_cost_or_price=Decimal(str(request.data.get('unit_cost') or rm.unit_cost or 0)),
+                    reference_type='STOCK_MOVEMENT',
+                    reference_id=reference or supplier_name or movement_type,
+                    notes=f"[{movement_type}] {reason} {supplier_name} {notes}".strip(),
+                    actor=request.user,
+                )
+                return Response({
+                    'success': True,
+                    'entity_type': 'RAW_MATERIAL',
+                    'entity_name': rm.name,
+                    'previous_stock': float(prev_stock),
+                    'new_stock': float(new_stock),
+                    'quantity_change': float(delta),
+                    'ledger_id': ledger.id,
+                    'message': f"{rm.name}: {prev_stock} -> {new_stock}",
+                })
+
+            # PRODUCT (Finished Goods — supports Peti/Box or Bottle units)
+            try:
+                prod = Product.objects.select_for_update().get(pk=entity_id)
+            except Product.DoesNotExist:
+                return Response({'success': False, 'error': 'Product not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+            # Allow Admin to update/configure units_per_case on the product record if passed
+            custom_upb = request.data.get('units_per_case') or request.data.get('units_per_box') or request.data.get('units_per_peti')
+            if custom_upb is not None and str(custom_upb).strip() != '':
+                try:
+                    parsed_upb = int(custom_upb)
+                    if parsed_upb > 0 and parsed_upb != prod.units_per_case:
+                        prod.units_per_case = parsed_upb
+                        prod.save(update_fields=['units_per_case'])
+                except (ValueError, TypeError):
+                    pass
+
+            upb = max(1, int(prod.units_per_case or 24))
+            unit_qty = int(Decimal(str(raw_qty))) * upb if unit_mode == 'PETI' else int(Decimal(str(raw_qty)))
+            prev_stock = int(prod.stock or 0)
+            prev_peti = prev_stock // upb
+
+            if movement_type == 'STOCK_OUT' and unit_qty > prev_stock and not allow_negative:
+                return Response({
+                    'success': False,
+                    'error': f'Insufficient stock for {prod.name}. Available: {prev_peti} Peti ({prev_stock} units), requested: {int(Decimal(str(raw_qty)))} {unit_mode} ({unit_qty} units).',
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+            delta = unit_qty if movement_type == 'STOCK_IN' else -unit_qty
+            new_stock = prev_stock + delta
+            new_peti = new_stock // upb
+            prod.stock = new_stock
+            prod.save(update_fields=['stock'])
+
+            ledger = InventoryTransactionLedger.objects.create(
+                transaction_type='PURCHASE_IN' if movement_type == 'STOCK_IN' else 'ADJUSTMENT',
+                material_type='FINISHED_GOODS',
+                location_type='COMPANY_WAREHOUSE',
+                product=prod,
+                quantity=Decimal(delta),
+                balance_after=Decimal(new_stock),
+                unit_cost_or_price=Decimal(str(request.data.get('unit_cost') or prod.carton_price or prod.price or 0)),
+                reference_type='STOCK_MOVEMENT',
+                reference_id=reference or supplier_name or movement_type,
+                notes=f"[{movement_type} {raw_qty} {unit_mode} @ {upb}/Peti] {reason} {supplier_name} {notes}".strip(),
+                actor=request.user,
+            )
+            return Response({
+                'success': True,
+                'entity_type': 'PRODUCT',
+                'entity_name': prod.name,
+                'units_per_peti': upb,
+                'previous_stock': prev_stock,
+                'new_stock': new_stock,
+                'previous_peti': prev_peti,
+                'new_peti': new_peti,
+                'quantity_change': delta,
+                'ledger_id': ledger.id,
+                'message': f"{prod.name}: {prev_peti} Peti -> {new_peti} Peti ({prev_stock} -> {new_stock} units @ {upb}/Peti)",
+            })
+
+
+class DailyBusinessRegisterAPIView(views.APIView):
+    """
+    GET /api/inventory/daily-register/
+    Unified chronological ERP Daily Business Register & Daily Closing Summary.
+    Supports today, yesterday, last_7_days, last_30_days, this_month, previous_month, custom, or specific date.
+    """
+    permission_classes = [IsAdminRole]
+
+    def get(self, request):
+        from datetime import date, timedelta
+        from decimal import Decimal
+        from django.utils import timezone
+        from billing.models import PaymentTransaction
+        from suppliers.models import PurchaseOrder
+        from orders.models import Order
+
+        today = timezone.now().date()
+        period = (request.query_params.get('period') or 'today').strip().lower()
+        date_str = (request.query_params.get('date') or '').strip()
+        start_str = (request.query_params.get('start_date') or '').strip()
+        end_str = (request.query_params.get('end_date') or '').strip()
+        tx_filter = (request.query_params.get('tx_type') or 'all').strip().upper()
+        search_q = (request.query_params.get('search') or '').strip().lower()
+
+        start_date = today
+        end_date = today
+        if date_str:
+            try:
+                start_date = end_date = date.fromisoformat(date_str)
+            except Exception:
+                pass
+        elif period == 'yesterday':
+            start_date = end_date = today - timedelta(days=1)
+        elif period == 'last_7_days':
+            start_date = today - timedelta(days=6)
+        elif period == 'last_30_days':
+            start_date = today - timedelta(days=29)
+        elif period == 'this_month':
+            start_date = today.replace(day=1)
+        elif period in ('previous_month', 'last_month'):
+            first_this = today.replace(day=1)
+            end_date = first_this - timedelta(days=1)
+            start_date = end_date.replace(day=1)
+        elif period == 'custom' and start_str and end_str:
+            try:
+                start_date = date.fromisoformat(start_str)
+                end_date = date.fromisoformat(end_str)
+            except Exception:
+                pass
+
+        entries = []
+
+        # 1. Inventory Ledger Movements
+        ledger_qs = InventoryTransactionLedger.objects.filter(
+            timestamp__date__gte=start_date,
+            timestamp__date__lte=end_date,
+        ).select_related('product', 'raw_material', 'production_batch', 'actor').order_by('-timestamp')
+
+        stock_in_units = Decimal('0.00')
+        rm_consumed = Decimal('0.00')
+        dispatched_units = Decimal('0.00')
+        wastage_units = Decimal('0.00')
+
+        for l in ledger_qs:
+            q = Decimal(str(l.quantity or 0))
+            t = (l.transaction_type or '').upper()
+            if t in ('PURCHASE_IN', 'RETURN') and q > 0:
+                stock_in_units += q
+            elif t == 'PRODUCTION_CONSUMPTION':
+                rm_consumed += abs(q)
+            elif t in ('STOCK_TRANSFER_OUT', 'DISPATCH'):
+                dispatched_units += abs(q)
+            elif t in ('DAMAGE', 'EXPIRY', 'WASTAGE') or (t == 'ADJUSTMENT' and q < 0):
+                wastage_units += abs(q)
+
+            item_name = l.product.name if l.product else (l.raw_material.name if l.raw_material else 'Item')
+            entries.append({
+                'tx_id': l.transaction_id or f'LED-{l.id}',
+                'timestamp': l.timestamp.isoformat() if l.timestamp else '',
+                'date': l.timestamp.strftime('%d %b %Y') if l.timestamp else '',
+                'time': l.timestamp.strftime('%I:%M %p') if l.timestamp else '',
+                'category': 'INVENTORY',
+                'tx_type': t,
+                'item': item_name,
+                'quantity': float(q),
+                'unit': l.raw_material.unit_of_measure if l.raw_material else 'units',
+                'batch_code': l.production_batch.batch_number if l.production_batch else '',
+                'reference': l.reference_id or l.reference_type or '',
+                'amount': float((Decimal(str(l.unit_cost_or_price or 0)) * abs(q)).quantize(Decimal('0.01'))),
+                'actor': l.actor.username if l.actor else 'System',
+                'notes': l.notes or '',
+                'status': 'RECORDED',
+            })
+
+        # 2. Payments Received
+        pay_qs = PaymentTransaction.objects.filter(
+            payment_date__date__gte=start_date,
+            payment_date__date__lte=end_date,
+        ).select_related('invoice', 'received_by').order_by('-payment_date')
+
+        payments_total = Decimal('0.00')
+        for p in pay_qs:
+            amt = Decimal(str(p.amount_paid or 0))
+            if (p.payment_status or '').upper() in ('COMPLETED', 'CONFIRMED', 'VERIFIED', 'APPROVED', 'PAID'):
+                payments_total += amt
+            entries.append({
+                'tx_id': p.transaction_number or f'PAY-{p.id}',
+                'timestamp': p.payment_date.isoformat() if p.payment_date else '',
+                'date': p.payment_date.strftime('%d %b %Y') if p.payment_date else '',
+                'time': p.payment_date.strftime('%I:%M %p') if p.payment_date else '',
+                'category': 'PAYMENT',
+                'tx_type': f'PAYMENT_{p.payment_method or "CASH"}',
+                'item': f'Invoice #{p.invoice_id}' if p.invoice_id else 'Order Payment',
+                'quantity': 1,
+                'unit': p.payment_method or 'INR',
+                'batch_code': '',
+                'reference': p.reference_number or p.transaction_number or '',
+                'amount': float(amt),
+                'actor': p.received_by.username if p.received_by else 'System',
+                'notes': p.notes or '',
+                'status': p.payment_status or 'COMPLETED',
+            })
+
+        # 3. Expenses
+        exp_qs = Expense.objects.filter(
+            paid_date__gte=start_date,
+            paid_date__lte=end_date,
+        ).select_related('recorded_by').order_by('-created_at')
+        expenses_total = Decimal('0.00')
+        for ex in exp_qs:
+            amt = Decimal(str(ex.amount or 0))
+            expenses_total += amt
+            entries.append({
+                'tx_id': ex.expense_number or f'EXP-{ex.id}',
+                'timestamp': ex.created_at.isoformat() if ex.created_at else str(ex.paid_date),
+                'date': ex.paid_date.strftime('%d %b %Y') if ex.paid_date else '',
+                'time': ex.created_at.strftime('%I:%M %p') if ex.created_at else '',
+                'category': 'EXPENSE',
+                'tx_type': f'EXPENSE_{(ex.category or "GENERAL").upper()}',
+                'item': ex.description or ex.category or 'Expense',
+                'quantity': 1,
+                'unit': ex.payment_method or 'INR',
+                'batch_code': '',
+                'reference': ex.expense_number or '',
+                'amount': float(amt),
+                'actor': ex.recorded_by.username if ex.recorded_by else 'Admin',
+                'notes': ex.description or '',
+                'status': 'PAID',
+            })
+
+        # 4. Purchases
+        po_qs = PurchaseOrder.objects.filter(
+            created_at__date__gte=start_date,
+            created_at__date__lte=end_date,
+        ).select_related('supplier', 'created_by').order_by('-created_at')
+        purchases_total = Decimal('0.00')
+        for po in po_qs:
+            amt = Decimal(str(po.total_amount or 0))
+            purchases_total += amt
+            entries.append({
+                'tx_id': po.po_number or f'PO-{po.id}',
+                'timestamp': po.created_at.isoformat() if po.created_at else '',
+                'date': po.created_at.strftime('%d %b %Y') if po.created_at else '',
+                'time': po.created_at.strftime('%I:%M %p') if po.created_at else '',
+                'category': 'PURCHASE',
+                'tx_type': 'PURCHASE_ORDER',
+                'item': po.supplier.name if po.supplier else 'Supplier PO',
+                'quantity': 1,
+                'unit': 'PO',
+                'batch_code': '',
+                'reference': po.po_number or '',
+                'amount': float(amt),
+                'actor': po.created_by.username if po.created_by else 'Admin',
+                'notes': getattr(po, 'notes', '') or '',
+                'status': po.status or 'PENDING',
+            })
+
+        batches_qs = ProductionBatch.objects.filter(manufacture_date__gte=start_date, manufacture_date__lte=end_date)
+        std_peti = sum(int(b.peti_produced or 0) for b in batches_qs.filter(is_custom_batch=False))
+        cust_peti = sum(int(b.peti_produced or 0) for b in batches_qs.filter(is_custom_batch=True))
+
+        orders_booked = float(
+            Order.objects.filter(created_at__date__gte=start_date, created_at__date__lte=end_date)
+            .exclude(status__in=['cancelled', 'rejected'])
+            .aggregate(t=Sum('grand_total'))['t'] or 0
+        )
+        sales_fulfilled = float(
+            Order.objects.filter(created_at__date__gte=start_date, created_at__date__lte=end_date, status='delivered')
+            .aggregate(t=Sum('grand_total'))['t'] or 0
+        )
+
+        if tx_filter != 'ALL':
+            entries = [e for e in entries if e['category'] == tx_filter or e['tx_type'] == tx_filter]
+        if search_q:
+            entries = [
+                e for e in entries
+                if search_q in (e['tx_id'] or '').lower()
+                or search_q in (e['item'] or '').lower()
+                or search_q in (e['batch_code'] or '').lower()
+                or search_q in (e['notes'] or '').lower()
+                or search_q in (e['reference'] or '').lower()
+            ]
+
+        entries.sort(key=lambda x: x['timestamp'], reverse=True)
+
+        return Response({
+            'success': True,
+            'start_date': str(start_date),
+            'end_date': str(end_date),
+            'closing_summary': {
+                'stock_in_units': float(stock_in_units),
+                'raw_material_consumed': float(rm_consumed),
+                'dispatched_units': float(dispatched_units),
+                'wastage_damage_units': float(wastage_units),
+                'standard_peti_produced': std_peti,
+                'custom_peti_produced': cust_peti,
+                'total_peti_produced': std_peti + cust_peti,
+                'sales_booked': orders_booked,
+                'sales_fulfilled': sales_fulfilled,
+                'payments_received': float(payments_total),
+                'purchases_total': float(purchases_total),
+                'expenses_total': float(expenses_total),
+                'gross_profit': round(sales_fulfilled - float(purchases_total), 2),
+                'net_profit': round(sales_fulfilled - float(purchases_total) - float(expenses_total), 2),
+            },
+            'count': len(entries),
+            'entries': entries[:200],
+        })
+
+
+
 
 
 

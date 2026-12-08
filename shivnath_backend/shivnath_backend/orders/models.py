@@ -253,6 +253,22 @@ class Order(models.Model):
         help_text="Remaining units still held in company stock pending customer collection"
     )
 
+    is_custom_order = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text="True if this order is a Custom Branded Package / Custom Order"
+    )
+    custom_package_name = models.CharField(max_length=200, blank=True, default='')
+    custom_bottle_size = models.CharField(max_length=80, blank=True, default='')
+    custom_bottle_type = models.CharField(max_length=80, blank=True, default='')
+    custom_packaging_type = models.CharField(max_length=120, blank=True, default='')
+    custom_units_per_peti = models.PositiveIntegerField(default=24)
+    custom_peti_quantity = models.PositiveIntegerField(default=0)
+    custom_peti_fulfilled = models.PositiveIntegerField(default=0)
+    custom_peti_remaining = models.PositiveIntegerField(default=0)
+    custom_reference_image = models.ImageField(upload_to='custom_orders/', null=True, blank=True)
+    custom_config_json = models.JSONField(default=dict, blank=True)
+
     delivered_at = models.DateTimeField(
         null=True,
         blank=True,

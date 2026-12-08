@@ -31,7 +31,7 @@ import Modal from '../components/common/Modal';
 import apiClient from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useRealTime } from '../context/RealTimeContext';
-import { buildAuthenticatedUrl, normalizeApiResourceUrl } from '../utils/authUrl';
+import { normalizeApiResourceUrl } from '../utils/authUrl';
 import FranchiseAccountsLedgerTab from '../components/billing/FranchiseAccountsLedgerTab';
 
 const INITIAL_FRANCHISE_FORM = {
@@ -208,9 +208,8 @@ export default function Franchises() {
   const handleOpenDocument = async (rawUrl, title = 'KYC Document', downloadUrl = null) => {
     if (!rawUrl) return;
     const reqUrl = normalizeApiResourceUrl(rawUrl);
-    const authUrl = buildAuthenticatedUrl(rawUrl);
-    const dlUrl = buildAuthenticatedUrl(downloadUrl || rawUrl);
-    setDocPreview({ title, url: authUrl, downloadUrl: dlUrl, blobUrl: null, mimeType: '' });
+    const dlReqUrl = normalizeApiResourceUrl(downloadUrl || rawUrl);
+    setDocPreview({ title, reqUrl, dlReqUrl, blobUrl: null, mimeType: '' });
     setDocPreviewLoading(true);
     try {
       const resp = await apiClient.get(reqUrl, { responseType: 'blob' });
@@ -223,7 +222,7 @@ export default function Franchises() {
           : 'image/jpeg';
       const typedBlob = new Blob([resp.data], { type: mime });
       const objUrl = URL.createObjectURL(typedBlob);
-      setDocPreview({ title, url: authUrl, downloadUrl: dlUrl, blobUrl: objUrl, mimeType: mime, error: '' });
+      setDocPreview({ title, reqUrl, dlReqUrl, blobUrl: objUrl, mimeType: mime, error: '' });
     } catch (err) {
       let errText = err.message || 'Unable to load document preview.';
       if (err.response?.data instanceof Blob) {
@@ -239,14 +238,35 @@ export default function Franchises() {
       }
       setDocPreview({
         title,
-        url: authUrl,
-        downloadUrl: dlUrl,
+        reqUrl,
+        dlReqUrl,
         blobUrl: null,
         mimeType: '',
         error: errText,
       });
     } finally {
       setDocPreviewLoading(false);
+    }
+  };
+
+  const handleDownloadPreviewBlob = async () => {
+    if (!docPreview?.dlReqUrl) return;
+    try {
+      const resp = await apiClient.get(docPreview.dlReqUrl, { responseType: 'blob' });
+      const mime = (resp.headers?.['content-type'] || docPreview.mimeType || 'application/octet-stream').toLowerCase();
+      const ext = mime.includes('pdf') ? 'pdf' : mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+      const typedBlob = new Blob([resp.data], { type: mime });
+      const tempUrl = URL.createObjectURL(typedBlob);
+      const a = document.createElement('a');
+      a.href = tempUrl;
+      const safeTitle = (docPreview.title || 'document').replace(/[^a-zA-Z0-9_-]+/g, '_');
+      a.download = `${safeTitle}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(tempUrl), 5000);
+    } catch (err) {
+      setActionError(err.response?.data?.detail || err.message || 'Failed to download document.');
     }
   };
 
@@ -1286,25 +1306,25 @@ export default function Franchises() {
         {docPreview && (
           <div className="space-y-3 text-xs">
             <div className="flex items-center justify-end gap-2">
-              <a
-                href={docPreview.downloadUrl}
-                download
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-200"
+              <button
+                type="button"
+                onClick={handleDownloadPreviewBlob}
+                disabled={docPreviewLoading}
+                className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-200 disabled:opacity-50"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>Download Original</span>
-              </a>
-              <a
-                href={docPreview.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 font-semibold text-white hover:bg-sky-700"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-                <span>Open in Browser</span>
-              </a>
+              </button>
+              {docPreview.blobUrl && (
+                <button
+                  type="button"
+                  onClick={() => window.open(docPreview.blobUrl, '_blank', 'noopener,noreferrer')}
+                  className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 font-semibold text-white hover:bg-sky-700"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>Open in Browser</span>
+                </button>
+              )}
             </div>
             {docPreviewLoading ? (
               <div className="h-[55vh] flex items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-500">
@@ -1321,7 +1341,7 @@ export default function Franchises() {
               </div>
             ) : (
               <div className="h-[65vh] w-full rounded-xl border border-slate-200 overflow-hidden bg-slate-100">
-                <iframe title={docPreview.title} src={docPreview.blobUrl || docPreview.url} className="w-full h-full border-0" />
+                <iframe title={docPreview.title} src={docPreview.blobUrl || ''} className="w-full h-full border-0" />
               </div>
             )}
           </div>

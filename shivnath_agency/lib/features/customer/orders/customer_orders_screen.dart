@@ -493,6 +493,21 @@ class _CustomerOrdersScreenState extends State<CustomerOrdersScreen> {
                         runSpacing: 4,
                         alignment: WrapAlignment.end,
                         children: [
+                          if (order['is_custom_order'] == true)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEEF2FF),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: const Color(0xFFC7D2FE)),
+                              ),
+                              child: Text(
+                                order['custom_peti_quantity'] != null && (order['custom_peti_quantity'] as num) > 0
+                                    ? 'CUSTOM • ${order['custom_peti_quantity']} Peti'
+                                    : 'CUSTOM',
+                                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF4338CA)),
+                              ),
+                            ),
                           AppStatusBadge.order(status),
                           AppStatusBadge.payment(order['payment_status']?.toString() ?? order['payment']?.toString() ?? 'Pending'),
                         ],

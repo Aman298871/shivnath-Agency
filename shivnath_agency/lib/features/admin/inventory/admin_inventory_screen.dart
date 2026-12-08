@@ -1,6 +1,11 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
-import '../../../core/widgets/app_toast.dart';
+import '../../../core/constants/app_constants.dart';
 import '../../../core/repositories/inventory_repository.dart';
+import '../../../core/repositories/product_repository.dart';
+import '../../../core/services/api_client.dart';
+import '../../../core/services/session_service.dart';
+import '../../../core/widgets/app_toast.dart';
 import 'admin_stock_management_screen.dart';
 
 class AdminInventoryScreen extends StatefulWidget {
@@ -31,24 +36,31 @@ class _AdminInventoryScreenState extends State<AdminInventoryScreen> {
       });
     }
 
-    final itemsResult = await _inventoryService.getItems();
+    final productsResult = await ProductRepository.fetchProducts(includeInactive: false);
     final requestsResult = await _inventoryService.getStockRequests();
 
     if (!mounted) return;
 
-    if (itemsResult['success'] == true) {
-      final List<dynamic> items = itemsResult['data']['items'] ?? [];
-
-      inventory = items
-          .map(
-            (item) =>
-                _inventoryService.mapItem(Map<String, dynamic>.from(item)),
-          )
+    if (productsResult['success'] == true && productsResult['parsed_products'] is List) {
+      final list = productsResult['parsed_products'] as List;
+      inventory = list
+          .where((p) => p.status.toString().toLowerCase() == 'active')
+          .map((p) => <String, dynamic>{
+                'id': int.tryParse(p.id.toString()) ?? 0,
+                'name': p.name,
+                'sku': p.sku,
+                'type': p.category,
+                'stock': p.stock,
+                'minStock': 24,
+                'unitsPerCase': p.unitsPerCase,
+                'purchaseRate': p.price,
+                'supplier': 'SHIVNATH AGENCIES',
+              })
           .toList();
     } else {
       AppToast.error(
         context,
-        itemsResult['message'] ?? 'Failed to load inventory.',
+        productsResult['message'] ?? 'Failed to load Product Master inventory.',
         title: 'Unable to Load',
       );
     }
@@ -1043,13 +1055,30 @@ class _AdminInventoryScreenState extends State<AdminInventoryScreen> {
                                             ? 'Stock received / purchase entry'
                                             : 'Stock issue / adjustment');
 
-                                  final result = await _inventoryService
-                                      .createStockRequest(
-                                        itemId: selectedId,
-                                        type: action,
-                                        quantity: qty,
-                                        reason: reasonText,
-                                      );
+                                  final token = await SessionService().getAccessToken();
+                                  Map<String, dynamic> result = {'success': false, 'message': 'Authentication required.'};
+                                  if (token != null && token.isNotEmpty) {
+                                    final resp = await ApiClient.post(
+                                      Uri.parse('${AppConstants.apiBaseUrl}/api/inventory/stock-movement/'),
+                                      headers: {
+                                        'Authorization': 'Bearer $token',
+                                        'Content-Type': 'application/json',
+                                      },
+                                      body: jsonEncode({
+                                        'entity_type': 'PRODUCT',
+                                        'entity_id': selectedId,
+                                        'movement_type': action == 'Stock In' ? 'STOCK_IN' : 'STOCK_OUT',
+                                        'unit_mode': 'UNIT',
+                                        'quantity': qty,
+                                        'reason': reasonText,
+                                      }),
+                                    );
+                                    final decoded = resp.body.isNotEmpty ? jsonDecode(resp.body) : {};
+                                    result = {
+                                      'success': resp.statusCode >= 200 && resp.statusCode < 300,
+                                      'message': decoded is Map ? (decoded['message'] ?? decoded['error'] ?? 'Saved') : 'Saved',
+                                    };
+                                  }
 
                                   if (result['success'] == true) {
                                     submitted = true;

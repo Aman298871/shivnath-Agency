@@ -36,21 +36,33 @@ const PERIODS = [
 
 export default function Reports() {
   const [period, setPeriod] = useState('this_month');
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
   const [reportData, setReportData] = useState(null);
-  const [activityTab, setActivityTab] = useState('orders'); // orders | stock_requests
+  const [dailyRegister, setDailyRegister] = useState({ closing_summary: {}, entries: [] });
+  const [activityTab, setActivityTab] = useState('orders'); // orders | stock_requests | customer_wise | custom_packages | pending | register
   const [isLoading, setIsLoading] = useState(true);
 
   const fetchReports = useCallback(async () => {
     try {
       setIsLoading(true);
-      const res = await apiClient.get('/api/inventory/daily-reports/', { params: { period } });
+      const params = { period };
+      if (period === 'custom' && customStartDate && customEndDate) {
+        params.start_date = customStartDate;
+        params.end_date = customEndDate;
+      }
+      const [res, regRes] = await Promise.all([
+        apiClient.get('/api/inventory/daily-reports/', { params }),
+        apiClient.get('/api/inventory/daily-register/', { params }).catch(() => ({ data: { closing_summary: {}, entries: [] } })),
+      ]);
       setReportData(res.data || null);
+      setDailyRegister(regRes.data || { closing_summary: {}, entries: [] });
     } catch (err) {
       console.warn('Daily business report fetch error:', err);
     } finally {
       setIsLoading(false);
     }
-  }, [period]);
+  }, [period, customStartDate, customEndDate]);
 
   useEffect(() => {
     fetchReports();
@@ -99,8 +111,11 @@ export default function Reports() {
   const paymentReport = reportData?.payment_report || {};
   const salesReport = reportData?.sales_report || {};
   const monthlySales = reportData?.monthly_sales || reportData?.sales_report?.monthly_sales || [];
-  const customerOrders = reportData?.customer_orders || [];
+  const customerOrders = reportData?.customer_orders || reportData?.customer_activity || [];
   const franchiseActivity = reportData?.franchise_activity || [];
+  const customerWiseSales = reportData?.customer_wise_sales || [];
+  const customPackageSales = reportData?.custom_package_sales || [];
+  const pendingOrders = reportData?.pending_orders || [];
   const productWise = salesReport.product_wise || [];
 
   return (
@@ -123,6 +138,12 @@ export default function Reports() {
             <span>Export CSV</span>
           </button>
           <button
+            onClick={() => window.print()}
+            className="inline-flex items-center space-x-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 cursor-pointer print:hidden"
+          >
+            <span>Print / PDF</span>
+          </button>
+          <button
             onClick={fetchReports}
             className="inline-flex items-center space-x-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 cursor-pointer"
           >
@@ -137,7 +158,7 @@ export default function Reports() {
         <span className="text-xs font-bold text-slate-700 uppercase tracking-wider">
           Window {reportData?.start_date ? `(${reportData.start_date} → ${reportData.end_date})` : ''}
         </span>
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {PERIODS.map((p) => (
             <button
               key={p.id}
@@ -149,6 +170,21 @@ export default function Reports() {
               {p.label}
             </button>
           ))}
+          <button
+            onClick={() => setPeriod('custom')}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+              period === 'custom' ? 'bg-sky-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            }`}
+          >
+            Custom Range
+          </button>
+          {period === 'custom' && (
+            <div className="flex flex-wrap items-center gap-1.5 ml-1">
+              <input type="date" value={customStartDate} onChange={(e) => setCustomStartDate(e.target.value)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs" />
+              <span className="text-xs text-slate-400">to</span>
+              <input type="date" value={customEndDate} onChange={(e) => setCustomEndDate(e.target.value)} className="rounded-lg border border-slate-200 px-2 py-1 text-xs" />
+            </div>
+          )}
         </div>
       </div>
 
@@ -239,7 +275,7 @@ export default function Reports() {
       <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3 mb-4">
           <h2 className="text-base font-bold text-slate-900">Activity Breakup & Details</h2>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-1.5">
             <button
               onClick={() => setActivityTab('orders')}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${
@@ -257,6 +293,38 @@ export default function Reports() {
             >
               <Building2 className="h-3.5 w-3.5" />
               <span>Franchise Stock Req ({franchiseActivity.length})</span>
+            </button>
+            <button
+              onClick={() => setActivityTab('customer_wise')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                activityTab === 'customer_wise' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              <span>Customer-Wise Sales ({customerWiseSales.length})</span>
+            </button>
+            <button
+              onClick={() => setActivityTab('custom_packages')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                activityTab === 'custom_packages' ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              <span>Custom Packages ({customPackageSales.length})</span>
+            </button>
+            <button
+              onClick={() => setActivityTab('pending')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                activityTab === 'pending' ? 'bg-amber-600 text-white' : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              <span>Pending Orders ({pendingOrders.length})</span>
+            </button>
+            <button
+              onClick={() => setActivityTab('register')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                activityTab === 'register' ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              <span>Daily Business Register ({(dailyRegister.entries || []).length})</span>
             </button>
           </div>
         </div>
@@ -292,7 +360,7 @@ export default function Reports() {
               </tbody>
             </table>
           </div>
-        ) : (
+        ) : activityTab === 'stock_requests' ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-100 text-slate-500 font-semibold uppercase">
@@ -317,6 +385,170 @@ export default function Reports() {
                       <td className="py-2.5 font-bold">{r.requested_quantity} / {r.dispatched_quantity}</td>
                       <td className="py-2.5"><StatusBadge status={r.status} /></td>
                       <td className="py-2.5 text-slate-500">{r.created_at}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        ) : activityTab === 'customer_wise' ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-100 text-slate-500 font-semibold uppercase">
+                <tr>
+                  <th className="pb-2.5">Customer</th>
+                  <th className="pb-2.5">Orders</th>
+                  <th className="pb-2.5">Qty</th>
+                  <th className="pb-2.5">Total Sales</th>
+                  <th className="pb-2.5">Collected</th>
+                  <th className="pb-2.5">Outstanding</th>
+                  <th className="pb-2.5">Est. Profit</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {customerWiseSales.length === 0 ? (
+                  <tr><td colSpan="7" className="py-8 text-center text-slate-400">No customer sales in selected period.</td></tr>
+                ) : (
+                  customerWiseSales.map((c, idx) => (
+                    <tr key={idx}>
+                      <td className="py-2.5 font-semibold text-slate-800">{c.customer_name}</td>
+                      <td className="py-2.5">{c.orders_count}</td>
+                      <td className="py-2.5">{c.quantity}</td>
+                      <td className="py-2.5 font-bold">₹{Number(c.total_amount || 0).toLocaleString('en-IN')}</td>
+                      <td className="py-2.5 text-emerald-700 font-semibold">₹{Number(c.collected_amount || 0).toLocaleString('en-IN')}</td>
+                      <td className="py-2.5 text-amber-700">₹{Number(c.outstanding_amount || 0).toLocaleString('en-IN')}</td>
+                      <td className="py-2.5 font-bold text-indigo-700">₹{Number(c.profit || 0).toLocaleString('en-IN')}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        ) : activityTab === 'custom_packages' ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-100 text-slate-500 font-semibold uppercase">
+                <tr>
+                  <th className="pb-2.5">Batch</th>
+                  <th className="pb-2.5">Package / Client</th>
+                  <th className="pb-2.5">Units</th>
+                  <th className="pb-2.5">Prod Cost</th>
+                  <th className="pb-2.5">Order Value</th>
+                  <th className="pb-2.5">Advance / Due</th>
+                  <th className="pb-2.5">Expected vs Actual Profit</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {customPackageSales.length === 0 ? (
+                  <tr><td colSpan="7" className="py-8 text-center text-slate-400">No custom packages produced in selected period.</td></tr>
+                ) : (
+                  customPackageSales.map((cb) => (
+                    <tr key={cb.id}>
+                      <td className="py-2.5 font-mono font-bold text-indigo-700">{cb.batch_code}</td>
+                      <td className="py-2.5">
+                        <div className="font-semibold text-slate-800">{cb.package_name}</div>
+                        <div className="text-[10px] text-slate-500">{cb.client_name}</div>
+                      </td>
+                      <td className="py-2.5">{cb.quantity_produced}</td>
+                      <td className="py-2.5">₹{Number(cb.total_production_cost || 0).toLocaleString('en-IN')}</td>
+                      <td className="py-2.5 font-bold">₹{Number(cb.final_order_amount || 0).toLocaleString('en-IN')}</td>
+                      <td className="py-2.5">
+                        <span className="text-emerald-700 font-semibold">₹{Number(cb.amount_received || 0).toLocaleString('en-IN')}</span>
+                        {' / '}
+                        <span className="text-amber-700">₹{Number(cb.balance_due || 0).toLocaleString('en-IN')}</span>
+                      </td>
+                      <td className="py-2.5 font-bold">
+                        <span className="text-sky-700">₹{Number(cb.expected_profit || 0).toLocaleString('en-IN')}</span>
+                        {' / '}
+                        <span className="text-emerald-700">₹{Number(cb.actual_profit || 0).toLocaleString('en-IN')}</span>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        ) : activityTab === 'register' ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <span className="text-[10px] uppercase text-slate-500 font-bold block">Stock In / Dispatched</span>
+                <strong className="text-slate-900">{dailyRegister.closing_summary?.stock_in_units ?? 0} / {dailyRegister.closing_summary?.dispatched_units ?? 0} units</strong>
+              </div>
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <span className="text-[10px] uppercase text-slate-500 font-bold block">Peti Produced (Std / Custom)</span>
+                <strong className="text-indigo-700">{dailyRegister.closing_summary?.standard_peti_produced ?? 0} / {dailyRegister.closing_summary?.custom_peti_produced ?? 0} Peti</strong>
+              </div>
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <span className="text-[10px] uppercase text-slate-500 font-bold block">Payments / Expenses</span>
+                <strong className="text-emerald-700">₹{Number(dailyRegister.closing_summary?.payments_received ?? 0).toLocaleString('en-IN')} / ₹{Number(dailyRegister.closing_summary?.expenses_total ?? 0).toLocaleString('en-IN')}</strong>
+              </div>
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <span className="text-[10px] uppercase text-slate-500 font-bold block">Fulfilled Sales / Net Profit</span>
+                <strong className="text-sky-700">₹{Number(dailyRegister.closing_summary?.sales_fulfilled ?? 0).toLocaleString('en-IN')} / ₹{Number(dailyRegister.closing_summary?.net_profit ?? 0).toLocaleString('en-IN')}</strong>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-100 text-slate-500 font-semibold uppercase">
+                  <tr>
+                    <th className="pb-2.5">Tx ID</th>
+                    <th className="pb-2.5">Date &amp; Time</th>
+                    <th className="pb-2.5">Type</th>
+                    <th className="pb-2.5">Item / Details</th>
+                    <th className="pb-2.5">Qty</th>
+                    <th className="pb-2.5">Amount</th>
+                    <th className="pb-2.5">By</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(dailyRegister.entries || []).length === 0 ? (
+                    <tr><td colSpan="7" className="py-8 text-center text-slate-400">No register transactions in selected window.</td></tr>
+                  ) : (
+                    (dailyRegister.entries || []).map((e, i) => (
+                      <tr key={i} className="hover:bg-slate-50">
+                        <td className="py-2 font-mono font-bold text-slate-800">{e.tx_id}</td>
+                        <td className="py-2 text-slate-500">{e.date} {e.time}</td>
+                        <td className="py-2 font-semibold text-indigo-700">{e.tx_type}</td>
+                        <td className="py-2">
+                          <div className="font-semibold text-slate-800">{e.item}</div>
+                          {e.notes && <div className="text-[10px] text-slate-500">{e.notes}</div>}
+                        </td>
+                        <td className="py-2 font-bold">{e.quantity} {e.unit}</td>
+                        <td className="py-2 font-bold">₹{Number(e.amount || 0).toLocaleString('en-IN')}</td>
+                        <td className="py-2 text-slate-500">{e.actor}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-100 text-slate-500 font-semibold uppercase">
+                <tr>
+                  <th className="pb-2.5">Order #</th>
+                  <th className="pb-2.5">Customer</th>
+                  <th className="pb-2.5">Qty</th>
+                  <th className="pb-2.5">Amount</th>
+                  <th className="pb-2.5">Status</th>
+                  <th className="pb-2.5">Created</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {pendingOrders.length === 0 ? (
+                  <tr><td colSpan="6" className="py-8 text-center text-slate-400">No pending orders in selected period.</td></tr>
+                ) : (
+                  pendingOrders.map((o) => (
+                    <tr key={o.id}>
+                      <td className="py-2.5 font-mono font-bold text-amber-700">{o.order_code || `#${o.id}`}</td>
+                      <td className="py-2.5 font-semibold text-slate-800">{o.customer}</td>
+                      <td className="py-2.5">{o.quantity}</td>
+                      <td className="py-2.5 font-bold">₹{Number(o.amount || 0).toLocaleString('en-IN')}</td>
+                      <td className="py-2.5"><StatusBadge status={o.status} /></td>
+                      <td className="py-2.5 text-slate-500">{o.created_at}</td>
                     </tr>
                   ))
                 )}

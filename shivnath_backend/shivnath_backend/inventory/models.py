@@ -145,6 +145,29 @@ class ProductionBatch(models.Model):
         default='',
         help_text="Customer phone / email / reference"
     )
+    client_email = models.EmailField(blank=True, default='')
+    linked_customer = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='custom_production_batches',
+    )
+    linked_quotation = models.ForeignKey(
+        'chat.Quotation',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='production_batches',
+    )
+    package_name = models.CharField(max_length=200, blank=True, default='')
+    bottle_type = models.CharField(max_length=120, blank=True, default='')
+    bottle_size = models.CharField(max_length=60, blank=True, default='')
+    packaging_type = models.CharField(max_length=120, blank=True, default='')
+    carton_type = models.CharField(max_length=120, blank=True, default='')
+    units_per_box = models.PositiveIntegerField(default=1)
+    total_boxes = models.PositiveIntegerField(default=0)
+    required_delivery_date = models.DateField(null=True, blank=True)
     linked_order = models.ForeignKey(
         'orders.Order',
         null=True,
@@ -249,6 +272,29 @@ class ProductionBatch(models.Model):
         choices=STATUS_CHOICES,
         default='ACTIVE'
     )
+    costing_unit = models.CharField(
+        max_length=10,
+        choices=[('PETI', 'Peti / Box'), ('UNIT', 'Individual Unit / Bottle')],
+        default='PETI',
+    )
+    cost_per_peti = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        help_text="Total production cost per complete Peti / Box in INR"
+    )
+    selling_price_per_peti = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        help_text="Selling price per complete Peti / Box before GST in INR"
+    )
+    peti_produced = models.PositiveIntegerField(default=0)
+    peti_reserved = models.PositiveIntegerField(default=0)
+    peti_dispatched = models.PositiveIntegerField(default=0)
+    peti_remaining = models.PositiveIntegerField(default=0)
+    peti_damaged = models.PositiveIntegerField(default=0)
+    peti_expired = models.PositiveIntegerField(default=0)
     created_by = models.ForeignKey(
         User,
         null=True,
@@ -353,6 +399,22 @@ class ProductionBatch(models.Model):
 
     def save(self, *args, **kwargs):
         self._normalize_dates()
+        upb = int(self.units_per_box or 0)
+        if upb <= 0 and self.product_id:
+            try:
+                upb = int(getattr(self.product, 'units_per_case', 0) or 24)
+                self.units_per_box = upb
+            except Exception:
+                upb = 24
+        if upb > 0:
+            if self.total_boxes and not self.peti_produced:
+                self.peti_produced = int(self.total_boxes)
+            elif not self.peti_produced and self.quantity_produced_units:
+                self.peti_produced = max(1, int(self.quantity_produced_units) // upb) if int(self.quantity_produced_units) >= upb else 0
+            if self.peti_produced and not self.total_boxes:
+                self.total_boxes = self.peti_produced
+            if self._state.adding and self.peti_produced and not self.peti_remaining:
+                self.peti_remaining = self.peti_produced
         super().save(*args, **kwargs)
 
     @property

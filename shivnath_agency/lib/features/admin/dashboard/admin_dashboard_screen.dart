@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../inventory/admin_stock_movement_screen.dart';
+import '../inventory/admin_near_expiry_refill_screen.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/services/followup_service.dart';
@@ -2086,6 +2088,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     desktop,
                   ),
 
+                  const SizedBox(height: 14),
+                  _employeeQuickTasksStrip(),
+
                   if (_pendingStockAlerts.isNotEmpty) ...[
                     const SizedBox(height: 16),
                     _pendingStockExpiryBanner(),
@@ -2162,6 +2167,60 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           ),
         );
       },
+    );
+  }
+
+  Widget _employeeQuickTasksStrip() {
+    final actions = [
+      ('Product Aaya (In)', Icons.add_box_outlined, const Color(0xFF15803D), () {
+        Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminStockMovementScreen(initialMovement: 'STOCK_IN')));
+      }),
+      ('Product Gaya (Out)', Icons.indeterminate_check_box_outlined, const Color(0xFFDC2626), () {
+        Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminStockMovementScreen(initialMovement: 'STOCK_OUT')));
+      }),
+      ('Create Batch', Icons.factory_outlined, const Color(0xFF0284C7), () {
+        widget.onOpenInventory?.call();
+      }),
+      ('Orders & Custom', Icons.shopping_bag_outlined, const Color(0xFF4F46E5), () {
+        widget.onOpenOrders?.call();
+      }),
+      ('Expiry & Refills', Icons.warning_amber_rounded, const Color(0xFFD97706), () {
+        Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminNearExpiryRefillScreen()));
+      }),
+      ('Customers (CRM)', Icons.groups_outlined, const Color(0xFF0F766E), () {
+        widget.onOpenCustomers?.call();
+      }),
+    ];
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'SHIVNATH AGENCIES — Daily Employee Tasks',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: actions.map((a) {
+              return ActionChip(
+                avatar: Icon(a.$2, size: 17, color: a.$3),
+                label: Text(a.$1, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: a.$3)),
+                backgroundColor: a.$3.withValues(alpha: 0.08),
+                side: BorderSide(color: a.$3.withValues(alpha: 0.25)),
+                onPressed: a.$4,
+              );
+            }).toList(),
+          ),
+        ],
+      ),
     );
   }
 

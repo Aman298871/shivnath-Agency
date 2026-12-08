@@ -47,6 +47,10 @@ export default function Dashboard() {
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [recentOrders, setRecentOrders] = useState([]);
   const [lowStockProducts, setLowStockProducts] = useState([]);
+  const [nearExpirySummary, setNearExpirySummary] = useState({ expired: 0, expiring_10: 0, expiring_15: 0, expiring_30: 0, total_at_risk_units: 0 });
+  const [refillSummary, setRefillSummary] = useState({ total_due_10d: 0, pending: 0, reminder_sent: 0 });
+  const [crmErpFinance, setCrmErpFinance] = useState({ crm: {}, erp: {}, finance: {} });
+  const [dashPeriod, setDashPeriod] = useState('this_month');
   const [isLoading, setIsLoading] = useState(true);
   const [fetchError, setFetchError] = useState('');
   const { subscribe } = useRealTime();
@@ -60,8 +64,13 @@ export default function Dashboard() {
       // 1. Authoritative Admin Dashboard Stats
       let stats = {};
       try {
-        const statsRes = await apiClient.get('/api/auth/admin/dashboard-stats/');
+        const statsRes = await apiClient.get(`/api/auth/admin/dashboard-stats/?period=${dashPeriod}`);
         stats = statsRes.data?.stats || statsRes.data || {};
+        setCrmErpFinance({
+          crm: statsRes.data?.crm || {},
+          erp: statsRes.data?.erp || {},
+          finance: statsRes.data?.finance || {},
+        });
         fetchSuccessCount += 1;
       } catch (statsErr) {
         console.warn('Dashboard stats API error:', statsErr);
@@ -96,10 +105,18 @@ export default function Dashboard() {
       // 4. Fetch Products + Raw Materials for Low Stock Alerts
       let alerts = [];
       try {
-        const [prodRes, rmRes] = await Promise.allSettled([
+        const [prodRes, rmRes, expRes, refRes] = await Promise.allSettled([
           apiClient.get('/api/products/?all=true'),
           apiClient.get('/api/inventory/raw-materials/'),
+          apiClient.get('/api/inventory/near-expiry-stock/?category=at_risk'),
+          apiClient.get('/api/accounts/refill-reminders/?days=10'),
         ]);
+        if (expRes.status === 'fulfilled') {
+          setNearExpirySummary(expRes.value.data?.counts || { expired: 0, expiring_10: 0, expiring_15: 0, expiring_30: 0, total_at_risk_units: 0 });
+        }
+        if (refRes.status === 'fulfilled') {
+          setRefillSummary(refRes.value.data?.counts || { total_due_10d: 0, pending: 0, reminder_sent: 0 });
+        }
         if (prodRes.status === 'fulfilled') {
           const prods = prodRes.value.data?.products || prodRes.value.data?.results || (Array.isArray(prodRes.value.data) ? prodRes.value.data : []);
           prods.forEach((p) => {
@@ -157,6 +174,9 @@ export default function Dashboard() {
         stockRequestsPending: srStats.pending ?? stockReqs.filter((r) => ['PENDING', 'APPROVED'].includes((r.status || '').toUpperCase())).length,
         lowStockCount: alerts.length,
       });
+      if (fetchSuccessCount === 0) {
+        setFetchError('Unable to connect to Django API backend at http://127.0.0.1:8000. Please verify the backend server is running.');
+      }
     } catch (err) {
       console.error('Dashboard fetch error:', err);
       setFetchError(err.message || 'Failed to load live dashboard metrics');
@@ -179,7 +199,7 @@ export default function Dashboard() {
       clearInterval(pollInterval);
       unsubs.forEach((u) => u && u());
     };
-  }, [fetchDashboardData, subscribe]);
+  }, [fetchDashboardData, subscribe, dashPeriod]);
 
   const latestReq = pendingStockRequests[0];
 
@@ -188,7 +208,13 @@ export default function Dashboard() {
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Executive Dashboard</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Executive Dashboard</h1>
+            <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${fetchError ? 'bg-rose-100 text-rose-800 border border-rose-200' : 'bg-emerald-100 text-emerald-800 border border-emerald-200'}`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${fetchError ? 'bg-rose-600' : 'bg-emerald-600 animate-pulse'}`}></span>
+              {fetchError ? 'API DISCONNECTED' : 'API CONNECTED'}
+            </span>
+          </div>
           <p className="text-sm text-slate-500">Authoritative real-time multi-franchise operational snapshot</p>
         </div>
         <button
@@ -199,6 +225,21 @@ export default function Dashboard() {
           <span>Refresh Data</span>
         </button>
       </div>
+
+      {/* API Connection Error Banner */}
+      {fetchError && (
+        <div className="rounded-2xl border border-rose-300 bg-rose-50 p-4 text-xs text-rose-900 flex items-center justify-between gap-3 shadow-sm">
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="h-5 w-5 text-rose-600 shrink-0" />
+            <div>
+              <strong className="font-bold text-rose-900">Backend Connection Error:</strong> {fetchError}
+            </div>
+          </div>
+          <button onClick={fetchDashboardData} className="rounded-lg bg-rose-600 px-3 py-1.5 font-bold text-white hover:bg-rose-700 shrink-0 cursor-pointer">
+            Retry Connection
+          </button>
+        </div>
+      )}
 
       {/* Pending Franchise Stock Request Action Banner (matching Flutter Admin Dashboard) */}
       {!bannerDismissed && pendingStockRequests.length > 0 && (
@@ -252,6 +293,89 @@ export default function Dashboard() {
           <strong>Sync Error:</strong> {fetchError}
         </div>
       )}
+
+      {/* Integrated CRM • ERP • Finance Snapshot */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">SHIVNATH AGENCIES — Integrated CRM, ERP &amp; Finance</h2>
+            <p className="text-[11px] text-slate-500">Live backend figures synchronized across Web Admin &amp; Mobile Admin</p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { id: 'today', label: 'Today' },
+              { id: 'this_week', label: 'This Week' },
+              { id: 'this_month', label: 'This Month' },
+              { id: 'all', label: 'All Time' },
+            ].map((p) => (
+              <button
+                key={p.id}
+                onClick={() => setDashPeriod(p.id)}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${dashPeriod === p.id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div className="rounded-xl bg-sky-50/70 border border-sky-200 p-3 space-y-1">
+            <div className="font-bold text-sky-900 uppercase text-[10px]">CRM Snapshot</div>
+            <div className="flex justify-between"><span>Customers (New / Active / Inactive):</span><strong>{crmErpFinance.crm?.new_customers ?? 0} / {crmErpFinance.crm?.active_customers ?? 0} / {crmErpFinance.crm?.inactive_customers ?? 0}</strong></div>
+            <div className="flex justify-between"><span>Leads / Follow-ups Due / 10d Refills:</span><strong>{crmErpFinance.crm?.new_leads ?? 0} / {crmErpFinance.crm?.followups_due ?? 0} / {crmErpFinance.crm?.upcoming_refills ?? 0}</strong></div>
+          </div>
+          <div className="rounded-xl bg-indigo-50/70 border border-indigo-200 p-3 space-y-1">
+            <div className="font-bold text-indigo-900 uppercase text-[10px]">ERP &amp; Peti Inventory</div>
+            <div className="flex justify-between"><span>Peti Sold / Today Prod (Peti):</span><strong>{crmErpFinance.erp?.peti_sold ?? 0} / {crmErpFinance.erp?.production_today_peti ?? 0}</strong></div>
+            <div className="flex justify-between"><span>Finished Stock / Near Expiry / Expired:</span><strong>{crmErpFinance.erp?.available_finished_stock ?? 0} / {crmErpFinance.erp?.near_expiry_stock ?? 0} / {crmErpFinance.erp?.expired_stock ?? 0}</strong></div>
+          </div>
+          <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-3 space-y-1">
+            <div className="font-bold text-emerald-900 uppercase text-[10px]">Finance &amp; P&amp;L</div>
+            <div className="flex justify-between"><span>Sales / Collected / Outstanding:</span><strong>₹{Number(crmErpFinance.finance?.sales ?? 0).toLocaleString('en-IN')} / ₹{Number(crmErpFinance.finance?.amount_collected ?? 0).toLocaleString('en-IN')} / ₹{Number(crmErpFinance.finance?.outstanding_payments ?? 0).toLocaleString('en-IN')}</strong></div>
+            <div className="flex justify-between"><span>Purchases / Expenses / Net Profit:</span><strong>₹{Number(crmErpFinance.finance?.purchases ?? 0).toLocaleString('en-IN')} / ₹{Number(crmErpFinance.finance?.expenses ?? 0).toLocaleString('en-IN')} / ₹{Number(crmErpFinance.finance?.net_profit ?? 0).toLocaleString('en-IN')}</strong></div>
+          </div>
+        </div>
+      </div>
+
+      {/* Operational Alerts: Near Expiry Stock & 10-Day Customer Refill Reminders */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div
+          onClick={() => navigate('/plant-stock?tab=near_expiry')}
+          className="rounded-2xl border border-rose-200 bg-rose-50/70 p-4 shadow-sm flex items-center justify-between gap-3 cursor-pointer hover:bg-rose-50 transition"
+        >
+          <div>
+            <div className="text-xs font-bold uppercase tracking-wider text-rose-700">Near Expiry &amp; Expired Stock</div>
+            <div className="text-lg font-bold text-slate-900 mt-0.5">
+              {(nearExpirySummary.expired || 0) + (nearExpirySummary.expiring_10 || 0) + (nearExpirySummary.expiring_15 || 0) + (nearExpirySummary.expiring_30 || 0)} Batches At Risk
+            </div>
+            <div className="text-xs text-slate-600 mt-0.5">
+              Expired: <strong>{nearExpirySummary.expired || 0}</strong> • ≤10d: <strong>{nearExpirySummary.expiring_10 || 0}</strong> • ≤30d: <strong>{nearExpirySummary.expiring_30 || 0}</strong> ({nearExpirySummary.total_at_risk_units || 0} units)
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1 rounded-xl bg-rose-600 px-3 py-2 text-xs font-bold text-white shrink-0">
+            Review <ArrowRight className="h-3.5 w-3.5" />
+          </span>
+        </div>
+
+        <div
+          onClick={() => navigate('/leads-followups?tab=refills')}
+          className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 shadow-sm flex items-center justify-between gap-3 cursor-pointer hover:bg-indigo-50 transition"
+        >
+          <div>
+            <div className="text-xs font-bold uppercase tracking-wider text-indigo-700">10-Day Customer Refill Reminders</div>
+            <div className="text-lg font-bold text-slate-900 mt-0.5">
+              {refillSummary.total_due_10d || 0} Customers Due for Refill
+            </div>
+            <div className="text-xs text-slate-600 mt-0.5">
+              Pending: <strong>{refillSummary.pending || 0}</strong> • Reminder Sent: <strong>{refillSummary.reminder_sent || 0}</strong> • Followed Up: <strong>{refillSummary.followed_up || 0}</strong>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white shrink-0">
+            Follow Up <ArrowRight className="h-3.5 w-3.5" />
+          </span>
+        </div>
+      </div>
 
       {/* Primary KPI Grid — 8 Cards Matching Flutter Admin App */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

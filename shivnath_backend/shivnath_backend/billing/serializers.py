@@ -98,10 +98,10 @@ class PaymentTransactionSerializer(serializers.ModelSerializer):
 
     def get_franchise_name(self, obj):
         if not obj.invoice:
-            return 'Shivnath Central'
+            return 'SHIVNATH AGENCIES Central'
         inv = obj.invoice
         if inv.order and inv.order.order_source == 'DIRECT_COMPANY':
-            return 'Direct (Shivnath)'
+            return 'Direct (SHIVNATH AGENCIES)'
         if inv.stock_request and inv.stock_request.dealer:
             return inv.stock_request.dealer.business_name
         if inv.order and inv.order.serving_franchise:
@@ -110,7 +110,7 @@ class PaymentTransactionSerializer(serializers.ModelSerializer):
             return obj.received_by.franchise_profile.business_name
         if inv.invoice_type == 'DEALER_PURCHASE_INVOICE':
             return inv.billed_to_name or 'Dealer'
-        return 'Direct (Shivnath)'
+        return 'Direct (SHIVNATH AGENCIES)'
 
     class Meta:
         model = PaymentTransaction

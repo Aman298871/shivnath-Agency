@@ -51,22 +51,30 @@ export const AuthProvider = ({ children }) => {
   }, [fetchCurrentUser]);
 
   const login = async (usernameOrEmail, password) => {
-    // 1. Authenticate with backend login endpoint (/api/auth/login/ with fallback to /api/token/)
+    const cleanIdentifier = (usernameOrEmail || '').trim();
     let loginRes;
     try {
-      loginRes = await apiClient.post('/api/auth/login/', {
-        email: usernameOrEmail,
-        username: usernameOrEmail,
+      loginRes = await apiClient.post('/api/accounts/login/', {
+        email: cleanIdentifier,
+        username: cleanIdentifier,
         password: password,
       });
     } catch (err) {
-      if (err.response?.status === 404) {
-        loginRes = await apiClient.post('/api/token/', {
-          username: usernameOrEmail,
+      try {
+        loginRes = await apiClient.post('/api/auth/login/', {
+          email: cleanIdentifier,
+          username: cleanIdentifier,
           password: password,
         });
-      } else {
-        throw err;
+      } catch (err2) {
+        if (err2.response?.status === 404 || err.response?.status === 404) {
+          loginRes = await apiClient.post('/api/token/', {
+            username: cleanIdentifier,
+            password: password,
+          });
+        } else {
+          throw (err.response?.data?.message || err.response?.data?.detail) ? err : err2;
+        }
       }
     }
 

@@ -1403,8 +1403,21 @@ class OrderHoldView(APIView):
     permission_classes = [IsAdminRole]
 
     def post(self, request, pk):
+        from django.db import transaction
+        from django.core.exceptions import ValidationError as DjangoValidationError
         from orders.services import transition_order_status
-        order = get_object_or_404(Order, pk=pk)
+
+        user = request.user
+        profile = getattr(user, 'profile', None)
+        role = profile.role if profile else 'admin'
+        if role == 'admin' and not (user.is_superuser or role == 'super_admin'):
+            from accounts.permissions import check_granular_permission
+            if not check_granular_permission(user, 'orders', 'edit'):
+                return Response({
+                    'success': False,
+                    'message': "Permission Denied: Missing 'orders:edit' privilege."
+                }, status=status.HTTP_403_FORBIDDEN)
+
         reason_cat = str(request.data.get('reason_category', '')).strip().upper()
         notes = str(request.data.get('reason', '') or request.data.get('notes', '')).strip()
 
@@ -1422,13 +1435,31 @@ class OrderHoldView(APIView):
                 'error_code': 'MISSING_REASON_NOTES',
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        updated_order = transition_order_status(
-            order,
-            'on_hold',
-            actor=request.user,
-            notes=notes,
-            reason_category=reason_cat,
-        )
+        with transaction.atomic():
+            order = Order.objects.select_for_update().filter(pk=pk).first()
+            if not order:
+                return Response({'success': False, 'message': 'Order not found.'}, status=status.HTTP_404_NOT_FOUND)
+            if order.status == 'on_hold':
+                return Response({
+                    'success': False,
+                    'message': f"Order #{order.id} is already on hold.",
+                    'error_code': 'ALREADY_ON_HOLD',
+                }, status=status.HTTP_400_BAD_REQUEST)
+            try:
+                updated_order = transition_order_status(
+                    order,
+                    'on_hold',
+                    actor=user,
+                    notes=notes,
+                    reason_category=reason_cat,
+                )
+            except DjangoValidationError as ve:
+                return Response({
+                    'success': False,
+                    'message': str(ve.message if hasattr(ve, 'message') else ve),
+                    'error_code': 'INVALID_STATUS_TRANSITION',
+                }, status=status.HTTP_400_BAD_REQUEST)
+
         return Response({
             'success': True,
             'message': f"Order #{order.id} placed on hold successfully.",
@@ -1440,26 +1471,64 @@ class OrderResumeView(APIView):
     permission_classes = [IsAdminRole]
 
     def post(self, request, pk):
-        from orders.services import transition_order_status
-        order = get_object_or_404(Order, pk=pk)
-        if order.status != 'on_hold':
-            return Response({
-                'success': False,
-                'message': f"Cannot resume order #{order.id} because its current status is '{order.status}' (not on_hold).",
-            }, status=status.HTTP_400_BAD_REQUEST)
+        from django.db import transaction
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from orders.services import transition_order_status, ALLOWED_ORDER_TRANSITIONS
 
-        target_status = request.data.get('target_status') or 'plant_approval'
-        notes = request.data.get('notes') or f"Order resumed from hold by {request.user.get_full_name() or request.user.username}"
+        user = request.user
+        profile = getattr(user, 'profile', None)
+        role = profile.role if profile else 'admin'
+        if role == 'admin' and not (user.is_superuser or role == 'super_admin'):
+            from accounts.permissions import check_granular_permission
+            if not check_granular_permission(user, 'orders', 'edit'):
+                return Response({
+                    'success': False,
+                    'message': "Permission Denied: Missing 'orders:edit' privilege."
+                }, status=status.HTTP_403_FORBIDDEN)
 
-        updated_order = transition_order_status(
-            order,
-            target_status,
-            actor=request.user,
-            notes=notes,
-        )
+        with transaction.atomic():
+            order = Order.objects.select_for_update().filter(pk=pk).first()
+            if not order:
+                return Response({'success': False, 'message': 'Order not found.'}, status=status.HTTP_404_NOT_FOUND)
+            if order.status != 'on_hold':
+                return Response({
+                    'success': False,
+                    'message': f"Cannot resume order #{order.id} because its current status is '{order.status}' (not on_hold).",
+                    'error_code': 'NOT_ON_HOLD',
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+            requested_target = (request.data.get('target_status') or '').strip().lower()
+            if requested_target:
+                target_status = requested_target
+            else:
+                last_hold = OrderStatusHistory.objects.filter(
+                    order=order,
+                    new_status='on_hold',
+                ).order_by('-created_at', '-id').first()
+                prev = (last_hold.old_status or '').strip().lower() if last_hold else ''
+                resumable = set(ALLOWED_ORDER_TRANSITIONS.get('on_hold', [])) - {'cancelled', 'rejected'}
+                target_status = prev if prev in resumable else 'plant_approval'
+
+            notes = request.data.get('notes') or f"Order resumed from hold to {target_status} by {user.get_full_name() or user.username}"
+
+            try:
+                updated_order = transition_order_status(
+                    order,
+                    target_status,
+                    actor=user,
+                    notes=notes,
+                )
+            except DjangoValidationError as ve:
+                return Response({
+                    'success': False,
+                    'message': str(ve.message if hasattr(ve, 'message') else ve),
+                    'error_code': 'INVALID_STATUS_TRANSITION',
+                }, status=status.HTTP_400_BAD_REQUEST)
+
         return Response({
             'success': True,
             'message': f"Order #{order.id} resumed to {target_status} successfully.",
+            'resumed_to': target_status,
             'order': OrderSerializer(updated_order).data,
         })
 
@@ -3052,4 +3121,149 @@ class OrderRefundView(APIView):
             )
         except ValueError as ve:
             return Response({'success': False, 'message': str(ve)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class CustomerCustomPackageOptionsAPIView(APIView):
+    """
+    GET /api/orders/custom-package-options/
+    Returns Admin-approved bottle sizes, bottle types, packaging options, and configured Peti pricing.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from products.models import Product
+
+        active_products = Product.objects.filter(status='Active').order_by('volume_ml', 'name')
+        packages = []
+        for p in active_products:
+            upb = max(1, int(p.units_per_case or 24))
+            peti_price = float(p.carton_price or 0) or round(float(p.price or 0) * upb, 2)
+            packages.append({
+                'product_id': p.id,
+                'name': p.name,
+                'size': p.size,
+                'package_type': p.package_type,
+                'units_per_peti': upb,
+                'peti_price': peti_price if float(p.carton_price or 0) > 0 else None,
+                'gst_rate': float(p.gst or 0),
+                'is_price_inclusive_gst': p.is_price_inclusive_gst,
+            })
+
+        return Response({
+            'success': True,
+            'bottle_sizes': ['200ml', '250ml', '500ml', '1000ml (1L)', '2000ml (2L)', '20L Jar'],
+            'bottle_types': ['Standard PET', 'Premium Clear PET', 'Embossed Custom PET', 'Matte Finish Bottle'],
+            'label_options': ['Waterproof Glossy Sticker', 'Matte Transparent Label', 'Shrink Sleeve Full Wrap', 'No Label (Plain)'],
+            'packaging_options': ['Shrink Wrap Pack', 'Corrugated Master Carton (Peti)', 'Heavy Duty Export Box'],
+            'packages': packages,
+        })
+
+
+class CustomerCustomOrderCreateAPIView(APIView):
+    """
+    POST /api/orders/custom-order/
+    Creates a Customer Custom Package / Custom Order in Peti/Box units with CUSTOM badge & specs.
+    """
+    permission_classes = [IsAuthenticated]
+    from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def post(self, request):
+        from decimal import Decimal
+        from products.models import Product
+
+        data = request.data
+        try:
+            peti_qty = int(data.get('peti_quantity') or data.get('custom_peti_quantity') or 0)
+        except (TypeError, ValueError):
+            peti_qty = 0
+        if peti_qty <= 0:
+            return Response({'success': False, 'error': 'Please select a valid Peti / Box quantity (>= 1).'}, status=status.HTTP_400_BAD_REQUEST)
+
+        product_id = data.get('product_id')
+        product = Product.objects.filter(id=product_id, status='Active').first() if product_id else None
+        units_per_peti = int(data.get('units_per_peti') or (product.units_per_case if product else 24) or 24)
+        total_units = peti_qty * units_per_peti
+
+        pkg_name = str(data.get('package_name') or data.get('custom_package_name') or (product.name if product else 'Custom Branded Package')).strip()
+        bottle_size = str(data.get('bottle_size') or data.get('custom_bottle_size') or (product.size if product else '500ml')).strip()
+        bottle_type = str(data.get('bottle_type') or data.get('custom_bottle_type') or 'Standard PET').strip()
+        packaging_type = str(data.get('packaging_type') or data.get('custom_packaging_type') or 'Master Carton (Peti)').strip()
+        label_req = str(data.get('label_requirement') or '').strip()
+        printing_req = str(data.get('printing_requirement') or '').strip()
+        branding_req = str(data.get('branding_requirement') or data.get('special_instructions') or '').strip()
+        delivery_address = str(data.get('delivery_address') or getattr(getattr(request.user, 'profile', None), 'address', '') or '').strip()
+        city = str(data.get('city') or getattr(getattr(request.user, 'profile', None), 'city', '') or 'Raipur').strip()[:100]
+
+        # Only compute price if product has explicit carton_price configured; otherwise quotation/request mode
+        peti_price = Decimal(str(product.carton_price or 0)) if (product and float(product.carton_price or 0) > 0) else Decimal('0.00')
+        subtotal = (peti_price * peti_qty).quantize(Decimal('0.01'))
+        gst_rate = Decimal(str(product.gst or 0)) if (product and peti_price > 0) else Decimal('0.00')
+        tax_amt = ((subtotal * gst_rate) / Decimal('100.00')).quantize(Decimal('0.01')) if (peti_price > 0 and not product.is_price_inclusive_gst) else Decimal('0.00')
+        grand_total = (subtotal + tax_amt).quantize(Decimal('0.01'))
+
+        cust_name = (request.user.get_full_name() or request.user.username)[:255]
+        order = Order.objects.create(
+            created_by=request.user,
+            franchise_name=cust_name,
+            client_name=cust_name,
+            city=city,
+            delivery_address=delivery_address,
+            items_count=total_units,
+            amount=subtotal,
+            tax_amount=tax_amt,
+            grand_total=grand_total,
+            status='order_placement',
+            payment_status='pending',
+            order_source='DIRECT_COMPANY',
+            is_custom_order=True,
+            custom_package_name=pkg_name,
+            custom_bottle_size=bottle_size,
+            custom_bottle_type=bottle_type,
+            custom_packaging_type=packaging_type,
+            custom_units_per_peti=units_per_peti,
+            custom_peti_quantity=peti_qty,
+            custom_peti_fulfilled=0,
+            custom_peti_remaining=peti_qty,
+            label_requirement=label_req,
+            printing_requirement=printing_req,
+            branding_requirement=branding_req,
+            custom_reference_image=request.FILES.get('reference_image'),
+            custom_config_json={
+                'pricing_mode': 'CONFIGURED' if peti_price > 0 else 'QUOTATION_REQUIRED',
+                'peti_price': float(peti_price),
+                'peti_quantity': peti_qty,
+                'units_per_peti': units_per_peti,
+                'bottle_size': bottle_size,
+                'bottle_type': bottle_type,
+                'packaging_type': packaging_type,
+                'label_requirement': label_req,
+                'printing_requirement': printing_req,
+                'branding_requirement': branding_req,
+            },
+        )
+        if product:
+            unit_p = (peti_price / Decimal(units_per_peti)).quantize(Decimal('0.01')) if peti_price > 0 else Decimal('0.00')
+            OrderItem.objects.create(
+                order=order,
+                product=product,
+                product_name=f"[CUSTOM] {pkg_name} ({peti_qty} Peti × {units_per_peti})",
+                quantity=total_units,
+                unit_price=unit_p,
+                total_price=subtotal,
+            )
+
+        return Response({
+            'success': True,
+            'is_quotation_request': peti_price <= 0,
+            'order_id': order.id,
+            'order_code': order.order_code,
+            'message': (
+                f'Custom Order {order.order_code} submitted for quotation & Admin approval ({peti_qty} Peti).'
+                if peti_price <= 0
+                else f'Custom Order {order.order_code} placed ({peti_qty} Peti).'
+            ),
+            'order': OrderSerializer(order).data,
+        }, status=status.HTTP_201_CREATED)
+
 

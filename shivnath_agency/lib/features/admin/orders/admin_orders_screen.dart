@@ -691,6 +691,27 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                                   ),
                                 ),
                               ],
+                              if (order['is_custom_order'] == true) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEEF2FF),
+                                    borderRadius: BorderRadius.circular(4),
+                                    border: Border.all(color: const Color(0xFFC7D2FE)),
+                                  ),
+                                  child: Text(
+                                    order['custom_peti_quantity'] != null && (order['custom_peti_quantity'] as num) > 0
+                                        ? 'CUSTOM • ${order['custom_peti_quantity']} Peti'
+                                        : 'CUSTOM',
+                                    style: const TextStyle(
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF4338CA),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -851,6 +872,27 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
+                    if (order['is_custom_order'] == true) ...[
+                      Container(
+                        margin: const EdgeInsets.only(right: 6),
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEEF2FF),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: const Color(0xFFC7D2FE)),
+                        ),
+                        child: Text(
+                          order['custom_peti_quantity'] != null && (order['custom_peti_quantity'] as num) > 0
+                              ? 'CUSTOM • ${order['custom_peti_quantity']} Peti'
+                              : 'CUSTOM',
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF4338CA),
+                          ),
+                        ),
+                      ),
+                    ],
                     _statusBadge(order['status'].toString()),
                   ],
                 ),
@@ -1662,17 +1704,21 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
       selected = rawStatus;
     }
 
-    final cleanLower = lowerStatus.replaceAll(' ', '_');
+    final cleanLower = (order['raw_status']?.toString().toLowerCase().trim().isNotEmpty == true)
+        ? order['raw_status'].toString().toLowerCase().trim()
+        : lowerStatus.replaceAll(' ', '_');
     final allowedTransitionsMap = {
-      'order_placement': ['plant_approval', 'cancelled'],
-      'pending': ['plant_approval', 'cancelled'],
-      'created': ['plant_approval', 'cancelled'],
-      'plant_approval': ['invoice_generated', 'preparing', 'cancelled'],
-      'invoice_generated': ['preparing', 'dispatch', 'cancelled'],
-      'preparing': ['invoice_generated', 'dispatch', 'cancelled'],
-      'dispatch': ['delivered', 'cancelled'],
-      'in_transit': ['delivered', 'cancelled'],
-      'on_hold': ['plant_approval', 'preparing', 'cancelled'],
+      'order_placement': ['plant_approval', 'invoice_generated', 'preparing', 'manufacturing', 'on_hold', 'cancelled', 'rejected'],
+      'pending': ['plant_approval', 'invoice_generated', 'preparing', 'manufacturing', 'on_hold', 'cancelled', 'rejected'],
+      'created': ['plant_approval', 'invoice_generated', 'preparing', 'manufacturing', 'on_hold', 'cancelled', 'rejected'],
+      'plant_approval': ['invoice_generated', 'preparing', 'manufacturing', 'dispatch', 'on_hold', 'cancelled', 'rejected'],
+      'invoice_generated': ['preparing', 'manufacturing', 'dispatch', 'on_hold', 'cancelled', 'rejected'],
+      'preparing': ['invoice_generated', 'manufacturing', 'dispatch', 'on_hold', 'cancelled', 'rejected'],
+      'manufacturing': ['preparing', 'invoice_generated', 'dispatch', 'on_hold', 'cancelled', 'rejected'],
+      'dispatch': ['out_for_delivery', 'delivered', 'on_hold'],
+      'in_transit': ['out_for_delivery', 'delivered', 'on_hold'],
+      'out_for_delivery': ['delivered', 'on_hold'],
+      'on_hold': ['order_placement', 'plant_approval', 'invoice_generated', 'preparing', 'manufacturing', 'dispatch', 'out_for_delivery', 'cancelled', 'rejected'],
       'delivered': <String>[],
       'cancelled': <String>[],
       'rejected': <String>[],

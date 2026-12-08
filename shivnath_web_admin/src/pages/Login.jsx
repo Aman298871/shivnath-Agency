@@ -27,6 +27,9 @@ export default function Login() {
         const val = err.response.data[firstKey];
         msg = Array.isArray(val) ? val[0] : (typeof val === 'string' ? val : null);
       }
+      if (err.response?.status === 500 || (err.message && err.message.includes('500'))) {
+        msg = 'Backend Server Disconnected (Status 500): Local Django server on port 8000 is not running. Please start Django in Terminal 1 (cd shivnath_backend/shivnath_backend && .\\venv\\Scripts\\python.exe manage.py runserver 127.0.0.1:8000)';
+      }
       if (!msg) {
         msg = err.message || 'Invalid username or password.';
       }
@@ -47,7 +50,7 @@ export default function Login() {
             Water Wala Admin Portal
           </h2>
           <p className="mt-1 text-xs font-medium uppercase tracking-wider text-sky-600">
-            Shivnath Agency Executive Console
+            SHIVNATH AGENCIES Executive Console
           </p>
         </div>
 

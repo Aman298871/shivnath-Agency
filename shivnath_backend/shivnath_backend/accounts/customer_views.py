@@ -194,7 +194,48 @@ class AdminCustomerListView(APIView):
                 ),
                 last_order_dt=Max('created_orders__created_at'),
                 first_order_dt=Min('created_orders__created_at'),
+                total_peti_purchased=Coalesce(
+                    Sum('created_orders__custom_peti_quantity', filter=~Q(created_orders__status='cancelled')),
+                    0
+                ),
             ).order_by('-date_joined')
+
+            # 7b. CRM Customer Segmentation Filter
+            segment = (request.query_params.get('segment') or 'all').strip().lower()
+            now_dt = timezone.now()
+            today_d = now_dt.date()
+            if segment == 'new':
+                annotated_customers = annotated_customers.filter(
+                    Q(date_joined__gte=now_dt - timedelta(days=30)) | Q(total_orders_count__lte=1)
+                )
+            elif segment == 'regular':
+                annotated_customers = annotated_customers.filter(total_orders_count__gte=3)
+            elif segment == 'active':
+                annotated_customers = annotated_customers.filter(
+                    is_active=True,
+                    last_order_dt__gte=now_dt - timedelta(days=45),
+                )
+            elif segment == 'inactive':
+                annotated_customers = annotated_customers.filter(
+                    Q(is_active=False) | Q(last_order_dt__lt=now_dt - timedelta(days=60)) | Q(last_order_dt__isnull=True)
+                )
+            elif segment == 'high_value':
+                annotated_customers = annotated_customers.filter(total_spent__gte=Decimal('10000.00'))
+            elif segment == 'outstanding':
+                annotated_customers = annotated_customers.filter(
+                    created_orders__payment_status__in=['pending', 'partial']
+                ).exclude(created_orders__status='cancelled').distinct()
+            elif segment == 'due_refill':
+                annotated_customers = annotated_customers.filter(
+                    stock_cycles__service_status='active',
+                    stock_cycles__expected_end_date__gte=today_d,
+                    stock_cycles__expected_end_date__lte=today_d + timedelta(days=10),
+                ).distinct()
+            elif segment == 'not_reordered':
+                annotated_customers = annotated_customers.filter(
+                    total_orders_count=1,
+                    last_order_dt__lt=now_dt - timedelta(days=30),
+                )
 
             total_count = annotated_customers.count()
 
@@ -296,6 +337,10 @@ class AdminCustomerListView(APIView):
                 else:
                     display_name = u.username
 
+                from accounts.models import CustomerStockCycle
+                next_cycle = CustomerStockCycle.objects.filter(
+                    customer=u, service_status='active'
+                ).order_by('expected_end_date').first()
                 results.append({
                     'id': u.id,
                     'customer_code': f'CUST-{1000 + u.id}',
@@ -328,6 +373,8 @@ class AdminCustomerListView(APIView):
                         'pending_orders': u.pending_orders_count,
                         'cancelled_orders': u.cancelled_orders_count,
                         'total_spent': float(u.total_spent),
+                        'total_peti_purchased': int(getattr(u, 'total_peti_purchased', 0) or 0),
+                        'expected_next_refill_date': next_cycle.expected_end_date.isoformat() if next_cycle and next_cycle.expected_end_date else None,
                         'last_order_date': u.last_order_dt.isoformat() if u.last_order_dt else None,
                         'first_order_date': u.first_order_dt.isoformat() if u.first_order_dt else None,
                     }
@@ -847,9 +894,117 @@ class AdminDashboardStatsView(APIView):
                 'pending_stock_requests': pending_stock_requests,
             }
 
+            # Integrated CRM + ERP + Finance KPIs (with optional period filter)
+            from inventory.models import ProductionBatch, RawMaterial, Expense
+            from suppliers.models import PurchaseOrder
+            from products.models import Product
+            from accounts.models import CustomerStockCycle
+            from billing.models import PaymentTransaction
+
+            period = (request.query_params.get('period') or 'this_month').strip().lower()
+            if period == 'today':
+                p_start = today
+            elif period == 'this_week':
+                p_start = today - timedelta(days=today.weekday())
+            elif period == 'all':
+                p_start = today.replace(year=2020, month=1, day=1)
+            else:
+                p_start = today.replace(day=1)
+
+            new_customers_cnt = customers_qs.filter(date_joined__date__gte=p_start).count()
+            inactive_customers_cnt = customers_qs.filter(
+                Q(is_active=False) | Q(profile__status__in=['inactive', 'suspended'])
+            ).count()
+            upcoming_refills_cnt = CustomerStockCycle.objects.filter(
+                service_status='active',
+                expected_end_date__gte=today,
+                expected_end_date__lte=today + timedelta(days=10),
+            ).count()
+
+            peti_sold_val = orders_qs.filter(
+                created_at__date__gte=p_start, status='delivered'
+            ).aggregate(t=Coalesce(Sum('custom_peti_fulfilled'), 0))['t'] or 0
+            production_today_val = ProductionBatch.objects.filter(
+                manufacture_date=today
+            ).aggregate(t=Coalesce(Sum('peti_produced'), 0))['t'] or 0
+            available_finished_stock_val = Product.objects.filter(
+                status='Active'
+            ).aggregate(t=Coalesce(Sum('stock'), 0))['t'] or 0
+            raw_material_stock_val = RawMaterial.objects.filter(
+                is_active=True
+            ).aggregate(t=Coalesce(Sum('current_stock'), Value(Decimal('0.00')), output_field=DecimalField()))['t'] or Decimal('0.00')
+            low_stock_alerts_cnt = RawMaterial.objects.filter(
+                is_active=True, current_stock__lte=models.F('minimum_stock_level')
+            ).count() if hasattr(RawMaterial, 'minimum_stock_level') else 0
+            near_expiry_cnt = ProductionBatch.objects.filter(
+                quantity_remaining_company__gt=0,
+                expiry_date__gte=today,
+                expiry_date__lte=today + timedelta(days=30),
+            ).count()
+            expired_stock_cnt = ProductionBatch.objects.filter(
+                quantity_remaining_company__gt=0,
+                expiry_date__lt=today,
+            ).count()
+
+            sales_period_val = float(
+                orders_qs.filter(created_at__date__gte=p_start, status='delivered').aggregate(
+                    t=Coalesce(Sum('grand_total'), Value(Decimal('0.00')), output_field=DecimalField())
+                )['t'] or 0
+            )
+            collected_period_val = float(
+                PaymentTransaction.objects.filter(
+                    payment_date__date__gte=p_start,
+                    payment_status__in=['COMPLETED', 'CONFIRMED', 'VERIFIED', 'APPROVED', 'paid', 'completed', 'confirmed'],
+                ).aggregate(t=Coalesce(Sum('amount_paid'), Value(Decimal('0.00')), output_field=DecimalField()))['t'] or 0
+            )
+            purchases_period_val = float(
+                PurchaseOrder.objects.filter(
+                    created_at__date__gte=p_start
+                ).aggregate(t=Coalesce(Sum('total_amount'), Value(Decimal('0.00')), output_field=DecimalField()))['t'] or 0
+            )
+            expenses_period_val = float(
+                Expense.objects.filter(
+                    paid_date__gte=p_start
+                ).aggregate(t=Coalesce(Sum('amount'), Value(Decimal('0.00')), output_field=DecimalField()))['t'] or 0
+            )
+
+            crm_block = {
+                'total_customers': total_customers,
+                'new_customers': new_customers_cnt,
+                'active_customers': active_customers,
+                'inactive_customers': inactive_customers_cnt,
+                'new_leads': total_leads,
+                'followups_due': followups_today,
+                'upcoming_refills': upcoming_refills_cnt,
+            }
+            erp_block = {
+                'total_orders': total_orders,
+                'peti_sold': int(peti_sold_val),
+                'production_today_peti': int(production_today_val),
+                'pending_production_orders': pending_orders,
+                'available_finished_stock': int(available_finished_stock_val),
+                'raw_material_stock': float(raw_material_stock_val),
+                'low_stock_alerts': low_stock_alerts_cnt,
+                'near_expiry_stock': near_expiry_cnt,
+                'expired_stock': expired_stock_cnt,
+            }
+            finance_block = {
+                'period': period,
+                'sales': sales_period_val,
+                'amount_collected': collected_period_val,
+                'outstanding_payments': max(0.0, round(total_order_value - collected_period_val, 2)),
+                'purchases': purchases_period_val,
+                'expenses': expenses_period_val,
+                'gross_profit': round(sales_period_val - purchases_period_val, 2),
+                'net_profit': round(sales_period_val - purchases_period_val - expenses_period_val, 2),
+            }
+
             return Response({
                 'success': True,
                 'stats': stats_payload,
+                'crm': crm_block,
+                'erp': erp_block,
+                'finance': finance_block,
                 # Top level convenience access
                 'leads': leads_dict,
                 'orders': orders_dict,

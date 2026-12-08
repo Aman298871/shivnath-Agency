@@ -150,7 +150,7 @@ export default function Settings() {
     if (!w) return;
     w.document.write(`<!doctype html><html><head><title>Water Wala App QR</title></head>
       <body style="font-family:sans-serif;text-align:center;padding:40px;">
-        <h1 style="margin-bottom:6px;color:#0f172a;">WATER WALA — SHIVNATH AGENCY</h1>
+        <h1 style="margin-bottom:6px;color:#0f172a;">WATER WALA — SHIVNATH AGENCIES</h1>
         <p style="color:#475569;margin-bottom:24px;">Scan to open or install the Water Wala Android App</p>
         <img src="${dataUrl}" style="width:280px;height:280px;border:1px solid #cbd5e1;padding:12px;border-radius:16px;" />
         <p style="margin-top:16px;font-size:13px;color:#334155;">${appQrCfg.app_link_url}</p>

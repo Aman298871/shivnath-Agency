@@ -39,10 +39,16 @@ const LEAD_STATUS_OPTIONS = [
 
 export default function LeadsFollowups() {
   const { hasPermission } = useAuth();
-  const [activeTab, setActiveTab] = useState('leads'); // leads | followups
+  const [activeTab, setActiveTab] = useState(() => {
+    const p = new URLSearchParams(window.location.search).get('tab');
+    return p === 'refills' ? 'refills' : p === 'followups' ? 'followups' : 'leads';
+  }); // leads | followups | refills
   const [leads, setLeads] = useState([]);
   const [followups, setFollowups] = useState([]);
   const [completedFollowups, setCompletedFollowups] = useState([]);
+  const [refillReminders, setRefillReminders] = useState([]);
+  const [refillCounts, setRefillCounts] = useState({ total_due_10d: 0, pending: 0, reminder_sent: 0, followed_up: 0, renewed: 0 });
+  const [refillCreatingId, setRefillCreatingId] = useState(null);
   const [stats, setStats] = useState({ total_leads: 0, new_leads: 0, converted_leads: 0 });
   const [isLoading, setIsLoading] = useState(true);
 
@@ -92,11 +98,12 @@ export default function LeadsFollowups() {
   const fetchAll = useCallback(async () => {
     try {
       setIsLoading(true);
-      const [leadsRes, statsRes, fupRes, compRes] = await Promise.all([
+      const [leadsRes, statsRes, fupRes, compRes, refillRes] = await Promise.all([
         apiClient.get('/api/leads/').catch(() => ({ data: [] })),
         apiClient.get('/api/leads/stats/').catch(() => ({ data: {} })),
         apiClient.get('/api/followups/').catch(() => ({ data: [] })),
         apiClient.get(`/api/followups/completed/${completedWindow !== 'all' ? `?filter=${completedWindow}` : ''}`).catch(() => ({ data: [] })),
+        apiClient.get('/api/accounts/refill-reminders/?days=10').catch(() => ({ data: { reminders: [], counts: {} } })),
       ]);
 
       const lList = leadsRes.data?.leads || leadsRes.data?.results || (Array.isArray(leadsRes.data) ? leadsRes.data : []);
@@ -104,6 +111,8 @@ export default function LeadsFollowups() {
       setStats(statsRes.data?.stats || statsRes.data || { total_leads: lList.length });
       setFollowups(fupRes.data?.followups || fupRes.data?.results || (Array.isArray(fupRes.data) ? fupRes.data : []));
       setCompletedFollowups(compRes.data?.completed_followups || compRes.data?.followups || compRes.data?.results || []);
+      setRefillReminders(refillRes.data?.reminders || []);
+      setRefillCounts(refillRes.data?.counts || { total_due_10d: 0, pending: 0, reminder_sent: 0, followed_up: 0, renewed: 0 });
     } catch (err) {
       console.warn('Leads/followups fetch error:', err);
     } finally {
@@ -155,6 +164,43 @@ export default function LeadsFollowups() {
       fetchAll();
     } catch (err) {
       alert(err.response?.data?.message || err.message || 'Failed to update lead status');
+    }
+  };
+
+  const handleUpdateRefillStatus = async (cycleId, newStatus) => {
+    try {
+      await apiClient.patch('/api/accounts/refill-reminders/', {
+        cycle_id: cycleId,
+        refill_followup_status: newStatus,
+      });
+      fetchAll();
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to update refill follow-up status');
+    }
+  };
+
+  const handleCreateRefillOrder = async (r) => {
+    setRefillCreatingId(r.cycle_id);
+    try {
+      const res = await apiClient.post(`/api/accounts/refill-reminders/${r.cycle_id}/create-order/`, {
+        quantity: r.quantity || 1,
+      });
+      alert(res.data?.message || `Refill order ${res.data?.order_code || ''} created.`);
+      fetchAll();
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to create refill order');
+    } finally {
+      setRefillCreatingId(null);
+    }
+  };
+
+  const handleTrigger10DayReminders = async () => {
+    try {
+      const res = await apiClient.post('/api/accounts/refill-reminders/');
+      alert(`10-day refill reminder check complete. Dispatched: ${res.data?.dispatched_count || 0}`);
+      fetchAll();
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to run refill reminder check');
     }
   };
 
@@ -307,7 +353,7 @@ export default function LeadsFollowups() {
       </div>
 
       {/* Main Switcher */}
-      <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
         <button
           onClick={() => setActiveTab('leads')}
           className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold cursor-pointer ${
@@ -325,6 +371,15 @@ export default function LeadsFollowups() {
         >
           <CalendarClock className="h-4 w-4" />
           <span>Follow-ups Schedule ({pendingFollowups.length} pending)</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('refills')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold cursor-pointer ${
+            activeTab === 'refills' ? 'bg-indigo-600 text-white shadow-sm' : 'bg-white border border-slate-200 text-slate-600'
+          }`}
+        >
+          <Clock className="h-4 w-4" />
+          <span>Upcoming Refills (10-Day: {refillCounts.total_due_10d || refillReminders.length})</span>
         </button>
       </div>
 
@@ -465,7 +520,7 @@ export default function LeadsFollowups() {
             </div>
           </div>
         </>
-      ) : (
+      ) : activeTab === 'followups' ? (
         /* FOLLOW-UPS WORKSPACE */
         <div className="space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -558,6 +613,86 @@ export default function LeadsFollowups() {
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
+            <div>
+              <h3 className="text-sm font-bold text-indigo-950">10-Day Automatic Customer Refill Reminders</h3>
+              <p className="text-xs text-indigo-700">Customers whose stock cycle ends within 10 days. Send reminders, track follow-ups, or create 1-click refill orders.</p>
+            </div>
+            <button
+              onClick={handleTrigger10DayReminders}
+              className="rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
+            >
+              Run 10-Day Reminder Sweep
+            </button>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-100 text-slate-500 font-semibold uppercase">
+                <tr>
+                  <th className="pb-3">Customer</th>
+                  <th className="pb-3">Product &amp; Qty</th>
+                  <th className="pb-3">Expected End</th>
+                  <th className="pb-3">Days Left</th>
+                  <th className="pb-3">Follow-up Status</th>
+                  <th className="pb-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {refillReminders.length === 0 ? (
+                  <tr><td colSpan="6" className="py-10 text-center text-slate-400">No customers due for refill within 10 days.</td></tr>
+                ) : refillReminders.map((r) => (
+                  <tr key={r.cycle_id} className="hover:bg-slate-50">
+                    <td className="py-3">
+                      <div className="font-bold text-slate-900">{r.customer_name}</div>
+                      <div className="text-[11px] text-slate-500">{r.customer_phone || r.customer_email || '—'}</div>
+                    </td>
+                    <td className="py-3">
+                      <div className="font-semibold text-slate-800">{r.product_name}</div>
+                      <div className="text-[11px] text-slate-500">Qty: {r.quantity} • {r.serving_franchise_name}</div>
+                    </td>
+                    <td className="py-3 text-slate-700">{r.expected_end_date}</td>
+                    <td className="py-3">
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${r.days_remaining <= 3 ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'}`}>
+                        {r.days_remaining}d left
+                      </span>
+                    </td>
+                    <td className="py-3">
+                      <select
+                        value={r.refill_followup_status}
+                        onChange={(e) => handleUpdateRefillStatus(r.cycle_id, e.target.value)}
+                        className="rounded-lg border border-slate-200 px-2 py-1 text-xs bg-white font-semibold"
+                      >
+                        <option value="PENDING">Pending Reminder</option>
+                        <option value="REMINDER_SENT">10-Day Reminder Sent</option>
+                        <option value="FOLLOWED_UP">CRM Followed Up</option>
+                        <option value="RENEWED">Refill Order Placed / Renewed</option>
+                        <option value="CANCELLED">Declined / Cancelled</option>
+                      </select>
+                    </td>
+                    <td className="py-3 text-right">
+                      {r.refill_order_code ? (
+                        <span className="inline-flex items-center rounded-md bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-800">
+                          {r.refill_order_code}
+                        </span>
+                      ) : (
+                        <button
+                          onClick={() => handleCreateRefillOrder(r)}
+                          disabled={refillCreatingId === r.cycle_id}
+                          className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
+                        >
+                          {refillCreatingId === r.cycle_id ? 'Creating...' : '1-Click Refill Order'}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}

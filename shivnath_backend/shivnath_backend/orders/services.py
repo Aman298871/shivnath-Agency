@@ -31,7 +31,7 @@ ALLOWED_ORDER_TRANSITIONS = {
     'invoice_generated': ['preparing', 'manufacturing', 'dispatch', 'cancelled', 'on_hold', 'rejected'],
     'preparing': ['invoice_generated', 'manufacturing', 'dispatch', 'cancelled', 'on_hold', 'rejected'],
     'manufacturing': ['preparing', 'invoice_generated', 'dispatch', 'cancelled', 'on_hold', 'rejected'],
-    'on_hold': ['order_placement', 'plant_approval', 'invoice_generated', 'preparing', 'manufacturing', 'dispatch', 'cancelled', 'rejected'],
+    'on_hold': ['order_placement', 'plant_approval', 'invoice_generated', 'preparing', 'manufacturing', 'dispatch', 'out_for_delivery', 'cancelled', 'rejected'],
     'dispatch': ['out_for_delivery', 'delivered', 'on_hold'],
     'out_for_delivery': ['delivered', 'on_hold'],
     'delivered': [],  # Terminal state

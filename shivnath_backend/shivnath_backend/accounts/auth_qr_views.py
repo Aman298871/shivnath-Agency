@@ -272,19 +272,47 @@ class GoogleAuthView(APIView):
         phone = _clean_indian_phone(request.data.get('phone')) if request.data.get('phone') else None
 
         profile = UserProfile.objects.select_related('user').filter(google_sub=sub).first()
-        if not profile:
+        if profile:
+            user = profile.user
+            norm_role = (profile.role or '').strip().lower()
+            if norm_role and norm_role != 'customer':
+                role_label = norm_role.replace('_', ' ').title()
+                return Response(
+                    {
+                        'success': False,
+                        'message': f'This email ({email}) is registered as a {role_label} account. Google Sign-In is only for Customer accounts — please use Email/Password login or pick another Google account.',
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+        else:
             existing_user = User.objects.filter(email__iexact=email).first()
             if existing_user:
                 profile, _ = UserProfile.objects.get_or_create(user=existing_user)
-                if profile.role != 'customer':
+                norm_role = (profile.role or '').strip().lower()
+                is_privileged = (
+                    existing_user.is_superuser
+                    or existing_user.is_staff
+                    or hasattr(existing_user, 'franchise_profile')
+                )
+                if not norm_role and not is_privileged:
+                    profile.role = 'customer'
+                    norm_role = 'customer'
+                elif norm_role != 'customer' or is_privileged:
+                    effective_role = norm_role or ('franchise' if hasattr(existing_user, 'franchise_profile') else 'admin')
+                    role_label = effective_role.replace('_', ' ').title()
                     return Response(
-                        {'success': False, 'message': 'Google login is restricted to customer accounts.'},
+                        {
+                            'success': False,
+                            'message': f'This email ({email}) is registered as a {role_label} account. Google Sign-In is only for Customer accounts — please use Email/Password login or pick another Google account.',
+                        },
                         status=status.HTTP_403_FORBIDDEN,
                     )
+                if profile.role != 'customer':
+                    profile.role = 'customer'
                 profile.google_sub = sub
                 if not profile.qr_token:
                     profile.qr_token = f"WW-CUST-{secrets.token_hex(8).upper()}"
-                profile.save(update_fields=['google_sub', 'qr_token'])
+                profile.save(update_fields=['role', 'google_sub', 'qr_token'])
                 user = existing_user
             else:
                 user = User.objects.create_user(
@@ -308,8 +336,6 @@ class GoogleAuthView(APIView):
                 profile.qr_token = f"WW-CUST-{secrets.token_hex(8).upper()}"
                 profile.save()
                 _ensure_customer_franchise_rel(user, profile)
-        else:
-            user = profile.user
 
         return Response(_issue_jwt_payload(user, profile), status=status.HTTP_200_OK)
 

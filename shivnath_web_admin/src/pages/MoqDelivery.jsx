@@ -15,9 +15,9 @@ function calculateHaversineDistance(lat1, lon1, lat2, lon2) {
   const a =
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
     Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
+    Math.cos((lat2 * Math.PI) / 180) *
+    Math.sin(dLon / 2) *
+    Math.sin(dLon / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return R * c;
 }
@@ -33,7 +33,7 @@ export default function MoqDelivery() {
   const [franchises, setFranchises] = useState([]);
   const [bands, setBands] = useState([]);
   const [origin, setOrigin] = useState({
-    name: 'Shivnath Agency Central Dispatch',
+    name: 'SHIVNATH AGENCIES Central Dispatch',
     address: 'Ekta Nagar, Pragati Nagar, LIC Colony, near Mowa Thana, Raipur, Chhattisgarh',
     city: 'Raipur',
     pincode: '492014',
@@ -461,11 +461,10 @@ export default function MoqDelivery() {
       <div className="flex space-x-2 border-b border-slate-200 text-xs font-semibold">
         <button
           onClick={() => setActiveTab('moq')}
-          className={`pb-3 px-3 transition-colors flex items-center space-x-1.5 border-b-2 ${
-            activeTab === 'moq'
+          className={`pb-3 px-3 transition-colors flex items-center space-x-1.5 border-b-2 ${activeTab === 'moq'
               ? 'border-sky-600 text-sky-600 font-bold'
               : 'border-transparent text-slate-500 hover:text-slate-900'
-          }`}
+            }`}
         >
           <Layers className="h-4 w-4" />
           <span>MOQ Packaging Rules</span>
@@ -473,11 +472,10 @@ export default function MoqDelivery() {
 
         <button
           onClick={() => setActiveTab('origin')}
-          className={`pb-3 px-3 transition-colors flex items-center space-x-1.5 border-b-2 ${
-            activeTab === 'origin'
+          className={`pb-3 px-3 transition-colors flex items-center space-x-1.5 border-b-2 ${activeTab === 'origin'
               ? 'border-sky-600 text-sky-600 font-bold'
               : 'border-transparent text-slate-500 hover:text-slate-900'
-          }`}
+            }`}
         >
           <MapPin className="h-4 w-4" />
           <span>Dispatch Depot & Radius</span>
@@ -485,11 +483,10 @@ export default function MoqDelivery() {
 
         <button
           onClick={() => setActiveTab('bands')}
-          className={`pb-3 px-3 transition-colors flex items-center space-x-1.5 border-b-2 ${
-            activeTab === 'bands'
+          className={`pb-3 px-3 transition-colors flex items-center space-x-1.5 border-b-2 ${activeTab === 'bands'
               ? 'border-sky-600 text-sky-600 font-bold'
               : 'border-transparent text-slate-500 hover:text-slate-900'
-          }`}
+            }`}
         >
           <Truck className="h-4 w-4" />
           <span>Distance Tariff Slabs</span>
@@ -497,11 +494,10 @@ export default function MoqDelivery() {
 
         <button
           onClick={() => setActiveTab('simulator')}
-          className={`pb-3 px-3 transition-colors flex items-center space-x-1.5 border-b-2 ${
-            activeTab === 'simulator'
+          className={`pb-3 px-3 transition-colors flex items-center space-x-1.5 border-b-2 ${activeTab === 'simulator'
               ? 'border-sky-600 text-sky-600 font-bold'
               : 'border-transparent text-slate-500 hover:text-slate-900'
-          }`}
+            }`}
         >
           <Sliders className="h-4 w-4" />
           <span>Policy & Tariff Simulator</span>
@@ -509,11 +505,10 @@ export default function MoqDelivery() {
 
         <button
           onClick={() => setActiveTab('urgent')}
-          className={`pb-3 px-3 transition-colors flex items-center space-x-1.5 border-b-2 ${
-            activeTab === 'urgent'
+          className={`pb-3 px-3 transition-colors flex items-center space-x-1.5 border-b-2 ${activeTab === 'urgent'
               ? 'border-sky-600 text-sky-600 font-bold'
               : 'border-transparent text-slate-500 hover:text-slate-900'
-          }`}
+            }`}
         >
           <Truck className="h-4 w-4" />
           <span>Urgent Delivery Rules</span>
@@ -591,11 +586,10 @@ export default function MoqDelivery() {
                           </td>
                           <td className="py-3.5">
                             <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold ${
-                                isStrict
+                              className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold ${isStrict
                                   ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
                                   : 'bg-amber-50 text-amber-700 border border-amber-200'
-                              }`}
+                                }`}
                             >
                               {isStrict ? `Strict Multiple (${r.units_per_carton}/ctn)` : 'Loose Allowed'}
                             </span>
@@ -612,11 +606,10 @@ export default function MoqDelivery() {
                           <td className="py-3.5">
                             <button
                               onClick={() => handleToggleRuleActive(r)}
-                              className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold transition-colors ${
-                                isActive
+                              className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold transition-colors ${isActive
                                   ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
                                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                              }`}
+                                }`}
                             >
                               {isActive ? 'Active' : 'Disabled'}
                             </button>
@@ -666,11 +659,10 @@ export default function MoqDelivery() {
 
           {originMessage.text && (
             <div
-              className={`mb-6 flex items-center space-x-2 rounded-lg p-3 text-xs border ${
-                originMessage.type === 'success'
+              className={`mb-6 flex items-center space-x-2 rounded-lg p-3 text-xs border ${originMessage.type === 'success'
                   ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                   : 'bg-rose-50 text-rose-800 border-rose-200'
-              }`}
+                }`}
             >
               {originMessage.type === 'success' ? (
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
@@ -968,11 +960,10 @@ export default function MoqDelivery() {
                   </div>
 
                   <div
-                    className={`mt-2 flex items-center space-x-1.5 rounded-lg p-2.5 text-[11px] font-semibold border ${
-                      policyASimData.isValid
+                    className={`mt-2 flex items-center space-x-1.5 rounded-lg p-2.5 text-[11px] font-semibold border ${policyASimData.isValid
                         ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                         : 'bg-rose-50 text-rose-800 border-rose-200'
-                    }`}
+                      }`}
                   >
                     {policyASimData.isValid ? (
                       <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
@@ -1045,21 +1036,20 @@ export default function MoqDelivery() {
                   </div>
 
                   <div
-                    className={`mt-2 flex items-center space-x-1.5 rounded-lg p-2.5 text-[11px] font-semibold border ${
-                      simResult.status === 'OUT_OF_RANGE'
+                    className={`mt-2 flex items-center space-x-1.5 rounded-lg p-2.5 text-[11px] font-semibold border ${simResult.status === 'OUT_OF_RANGE'
                         ? 'bg-rose-50 text-rose-800 border-rose-200'
                         : simResult.status === 'FREE_DELIVERY'
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                        : 'bg-sky-50 text-sky-800 border-sky-200'
-                    }`}
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : 'bg-sky-50 text-sky-800 border-sky-200'
+                      }`}
                   >
                     <Info className="h-4 w-4 shrink-0" />
                     <span>
                       {simResult.status === 'OUT_OF_RANGE'
                         ? 'Address is outside maximum serviceable cutoff boundary.'
                         : simResult.status === 'FREE_DELIVERY'
-                        ? 'Address qualifies for Free Delivery (within 0 km radius).'
-                        : 'Serviceable location under standard distance band tariffs.'}
+                          ? 'Address qualifies for Free Delivery (within 0 km radius).'
+                          : 'Serviceable location under standard distance band tariffs.'}
                     </span>
                   </div>
                 </div>

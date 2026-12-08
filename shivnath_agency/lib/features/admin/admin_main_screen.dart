@@ -19,6 +19,8 @@ import 'franchises/admin_franchises_screen.dart';
 import 'customers/admin_customers_screen.dart';
 import 'inventory/admin_stock_management_screen.dart';
 import 'inventory/central_plant_inventory_screen.dart';
+import 'inventory/admin_near_expiry_refill_screen.dart';
+import 'inventory/admin_stock_movement_screen.dart';
 import 'inventory/dealer_stock_request_fulfillment_screen.dart';
 import 'products/admin_products_screen.dart';
 import 'products/bom_recipe_screen.dart';
@@ -557,6 +559,10 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
             user.hasPermission('franchises', 'view');
       case 23: // Customer CRM
         return user.hasPermission('customers', 'view');
+      case 24: // Near Expiry & Refill CRM
+        return user.hasPermission('inventory', 'view') || user.hasPermission('customers', 'view');
+      case 25: // Stock In / Out (Product Aaya / Gaya)
+        return user.hasPermission('inventory', 'edit') || user.hasPermission('inventory', 'view');
       case 4: // Plant Batches & Stock
         return user.hasPermission('inventory', 'view') ||
             user.hasPermission('production', 'view');
@@ -734,6 +740,20 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
         index: 21,
         title: 'Central Stock Requests',
         icon: Icons.move_to_inbox_outlined,
+      ));
+    }
+    if (_canAccessIndex(24)) {
+      items.add(const _AdminMenuItem(
+        index: 24,
+        title: 'Near Expiry & Refills',
+        icon: Icons.warning_amber_rounded,
+      ));
+    }
+    if (_canAccessIndex(25)) {
+      items.add(const _AdminMenuItem(
+        index: 25,
+        title: 'Stock In / Out (Aaya / Gaya)',
+        icon: Icons.swap_vert_rounded,
       ));
     }
     if (_canAccessIndex(5)) {
@@ -948,6 +968,12 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
 
       case 23:
         return const AdminCustomersScreen();
+
+      case 24:
+        return const AdminNearExpiryRefillScreen();
+
+      case 25:
+        return const AdminStockMovementScreen();
 
       default:
         return AdminDashboardScreen(
@@ -1979,6 +2005,12 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
 
       case 23:
         return 'Customer CRM';
+
+      case 24:
+        return 'Near Expiry & Refills';
+
+      case 25:
+        return 'Stock In / Out (Aaya / Gaya)';
 
       default:
         return 'Admin';

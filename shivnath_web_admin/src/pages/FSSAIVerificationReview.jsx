@@ -19,7 +19,7 @@ import {
 import apiClient from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import Modal from '../components/common/Modal';
-import { buildAuthenticatedUrl } from '../utils/authUrl';
+import { normalizeApiResourceUrl } from '../utils/authUrl';
 
 const STATUS_META = {
   VERIFIED: {
@@ -121,6 +121,7 @@ export default function FSSAIVerificationReview() {
   const [search, setSearch] = useState('');
   const [selectedItem, setSelectedItem] = useState(null);
   const [previewDocUrl, setPreviewDocUrl] = useState('');
+  const [previewBlob, setPreviewBlob] = useState({ url: '', mimeType: '', loading: false, error: '' });
   const [actionType, setActionType] = useState('mark_verified');
   const [actionForm, setActionForm] = useState({
     reason: '',
@@ -137,6 +138,71 @@ export default function FSSAIVerificationReview() {
   const [reuploadExpiry, setReuploadExpiry] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState({ type: '', text: '' });
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl = '';
+    if (!previewDocUrl) {
+      setPreviewBlob({ url: '', mimeType: '', loading: false, error: '' });
+      return () => {};
+    }
+    const fetchPreview = async () => {
+      setPreviewBlob({ url: '', mimeType: '', loading: true, error: '' });
+      try {
+        const reqUrl = normalizeApiResourceUrl(previewDocUrl);
+        const resp = await apiClient.get(reqUrl, { responseType: 'blob' });
+        const rawMime = (resp.headers?.['content-type'] || resp.data?.type || '').toLowerCase();
+        const mime =
+          rawMime && rawMime !== 'application/octet-stream'
+            ? rawMime
+            : previewDocUrl.toLowerCase().includes('.pdf')
+            ? 'application/pdf'
+            : 'image/jpeg';
+        const typedBlob = new Blob([resp.data], { type: mime });
+        objectUrl = URL.createObjectURL(typedBlob);
+        if (active) {
+          setPreviewBlob({ url: objectUrl, mimeType: mime, loading: false, error: '' });
+        } else {
+          URL.revokeObjectURL(objectUrl);
+        }
+      } catch (err) {
+        if (active) {
+          setPreviewBlob({
+            url: '',
+            mimeType: '',
+            loading: false,
+            error: err.response?.data?.detail || err.message || 'Unable to load certificate preview.',
+          });
+        }
+      }
+    };
+    fetchPreview();
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [previewDocUrl]);
+
+  const handleDownloadFssaiBlob = async (rawDownloadUrl) => {
+    if (!rawDownloadUrl) return;
+    try {
+      const reqUrl = normalizeApiResourceUrl(rawDownloadUrl);
+      const resp = await apiClient.get(reqUrl, { responseType: 'blob' });
+      const mime = (resp.headers?.['content-type'] || 'application/octet-stream').toLowerCase();
+      const ext = mime.includes('pdf') ? 'pdf' : mime.includes('png') ? 'png' : mime.includes('webp') ? 'webp' : 'jpg';
+      const typedBlob = new Blob([resp.data], { type: mime });
+      const tempUrl = URL.createObjectURL(typedBlob);
+      const a = document.createElement('a');
+      a.href = tempUrl;
+      a.download = `FSSAI_${selectedItem?.franchise_id || 'certificate'}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(tempUrl), 5000);
+    } catch (err) {
+      setFeedback({ type: 'error', text: err.response?.data?.detail || err.message || 'Failed to download certificate.' });
+    }
+  };
 
   const isAuthorizedAdmin = useMemo(() => {
     const role = (user?.role || '').toLowerCase();
@@ -586,15 +652,14 @@ export default function FSSAIVerificationReview() {
                       Uploaded Certificate
                     </span>
                     {selectedItem.document?.download_url && (
-                      <a
-                        href={buildAuthenticatedUrl(selectedItem.document.download_url)}
-                        target="_blank"
-                        rel="noreferrer"
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadFssaiBlob(selectedItem.document.download_url)}
                         className="inline-flex items-center gap-1 text-xs font-semibold text-sky-600 hover:underline"
                       >
                         <Download className="h-3.5 w-3.5" />
                         Download
-                      </a>
+                      </button>
                     )}
                   </div>
 
@@ -618,15 +683,24 @@ export default function FSSAIVerificationReview() {
                   )}
 
                   {previewDocUrl ? (
-                    isPdfUrl(previewDocUrl) ? (
+                    previewBlob.loading ? (
+                      <div className="flex h-72 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-500">
+                        Loading authenticated certificate preview...
+                      </div>
+                    ) : previewBlob.error ? (
+                      <div className="flex h-48 flex-col items-center justify-center rounded-lg border border-rose-200 bg-rose-50 p-4 text-center text-xs text-rose-700">
+                        <FileWarning className="h-7 w-7 mb-1 text-rose-500" />
+                        <span className="font-semibold">{previewBlob.error}</span>
+                      </div>
+                    ) : previewBlob.mimeType.includes('pdf') ? (
                       <iframe
                         title="FSSAI Certificate PDF"
-                        src={buildAuthenticatedUrl(previewDocUrl)}
+                        src={previewBlob.url}
                         className="h-72 w-full rounded-lg border border-slate-200 bg-slate-100"
                       />
                     ) : (
                       <img
-                        src={buildAuthenticatedUrl(previewDocUrl)}
+                        src={previewBlob.url}
                         alt="FSSAI Certificate"
                         className="max-h-72 w-full rounded-lg border border-slate-200 object-contain bg-slate-50"
                       />

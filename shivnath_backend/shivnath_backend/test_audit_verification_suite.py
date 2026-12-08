@@ -675,7 +675,27 @@ class AuditVerificationSuite(TestCase):
         new_dealer.refresh_from_db()
         self.assertEqual(new_dealer.status, 'under_review')
 
-        # Admin approves
+        # Attempt approval WITHOUT verified FSSAI or override reason -> expected HTTP 400 rejection
+        res_unverified = self.client.post(f'/api/accounts/dealers/onboarding/{new_dealer.id}/', {'action': 'approve', 'credit_limit': '75000.00'})
+        self.assertEqual(res_unverified.status_code, 400)
+        self.assertIn('fssai', str(res_unverified.data).lower())
+
+        # Set FSSAI to VERIFIED with attached certificate document -> expected successful approval
+        new_dealer.fssai_verification_status = 'VERIFIED'
+        new_dealer.fssai_number = '12345678901234'
+        new_dealer.save(update_fields=['fssai_verification_status', 'fssai_number'])
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from accounts.models import DealerDocument
+        DealerDocument.objects.create(
+            dealer=new_dealer,
+            document_type='FSSAI_CERTIFICATE',
+            document_number='12345678901234',
+            document_file=SimpleUploadedFile('fssai_cert.pdf', b'%PDF-1.4 sample content'),
+            verification_status='VERIFIED',
+        )
+
+        # Admin approves verified dealer with uploaded FSSAI document
         res_ap = self.client.post(f'/api/accounts/dealers/onboarding/{new_dealer.id}/', {'action': 'approve', 'credit_limit': '75000.00'})
         self.assertEqual(res_ap.status_code, 200)
         new_dealer.refresh_from_db()

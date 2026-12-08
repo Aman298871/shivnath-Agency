@@ -243,13 +243,18 @@ export default function Orders() {
     setIsUpdatingStatus(true);
 
     try {
-      await apiClient.post(`/api/orders/${selectedOrder.id}/hold/`, {
+      const res = await apiClient.post(`/api/orders/${selectedOrder.id}/hold/`, {
         reason_category: holdCategory,
         notes: holdNotes.trim(),
       });
       setIsHoldModalOpen(false);
       setHoldNotes('');
-      setSelectedOrder(null);
+      setActionSuccess(`Order #${selectedOrder.order_code || selectedOrder.id} placed ON HOLD.`);
+      if (res.data?.order) {
+        setSelectedOrder((prev) => ({ ...(prev || {}), ...res.data.order }));
+      } else {
+        setSelectedOrder(null);
+      }
       fetchOrders();
     } catch (err) {
       const msg = err.response?.data?.error || err.response?.data?.message || err.response?.data?.detail || err.message || 'Failed to put order on hold.';
@@ -262,14 +267,20 @@ export default function Orders() {
   const handleResumeOrder = async () => {
     if (!selectedOrder) return;
     setActionError('');
+    setActionSuccess('');
     setIsUpdatingStatus(true);
 
     try {
-      await apiClient.post(`/api/orders/${selectedOrder.id}/resume/`, {
-        target_status: 'plant_approval',
+      const res = await apiClient.post(`/api/orders/${selectedOrder.id}/resume/`, {
         notes: 'Order resumed from on hold via Web Admin Portal',
       });
-      setSelectedOrder(null);
+      const resumedTo = res.data?.resumed_to || res.data?.order?.status || 'previous stage';
+      setActionSuccess(`Order resumed to ${resumedTo.toUpperCase()} successfully.`);
+      if (res.data?.order) {
+        setSelectedOrder((prev) => ({ ...(prev || {}), ...res.data.order }));
+      } else {
+        setSelectedOrder(null);
+      }
       fetchOrders();
     } catch (err) {
       const msg = err.response?.data?.error || err.response?.data?.message || err.response?.data?.detail || err.message || 'Failed to resume order.';
@@ -609,6 +620,11 @@ export default function Orders() {
                       <td className="py-3.5 font-bold text-sky-600">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span>{ord.order_code ? `#${ord.order_code}` : `#ORD-${ord.id}`}</span>
+                          {ord.is_custom_order && (
+                            <span className="inline-flex items-center rounded-full bg-indigo-100 border border-indigo-300 px-1.5 py-0.5 text-[9px] font-extrabold text-indigo-800 uppercase">
+                              CUSTOM {ord.custom_peti_quantity ? `• ${ord.custom_peti_quantity} Peti` : ''}
+                            </span>
+                          )}
                           {ord.is_urgent && (
                             <span className="inline-flex items-center rounded-full bg-amber-100 border border-amber-300 px-1.5 py-0.5 text-[9px] font-extrabold text-amber-800 uppercase">
                               Urgent

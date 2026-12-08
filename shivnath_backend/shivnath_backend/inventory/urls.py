@@ -35,6 +35,11 @@ from .views import (
     StockAdjustmentAPIView,
     PendingStockExpiryAlertView,
     PendingStockExpiryAlertActionView,
+    ProductionBatchCreateQuotationAPIView,
+    NearExpiryStockAPIView,
+    NearExpiryStockClearanceAPIView,
+    StockMovementAPIView,
+    DailyBusinessRegisterAPIView,
 )
 
 urlpatterns = [
@@ -57,6 +62,7 @@ urlpatterns = [
     path('raw-materials/<int:pk>/', RawMaterialDetailAPIView.as_view(), name='erp_raw_material_detail'),
     path('production-batches/', ProductionBatchListCreateAPIView.as_view(), name='erp_production_batches'),
     path('production-batches/<int:pk>/custom-pricing/', ProductionBatchCustomPricingAPIView.as_view(), name='erp_production_batch_custom_pricing'),
+    path('production-batches/<int:pk>/create-quotation/', ProductionBatchCreateQuotationAPIView.as_view(), name='erp_production_batch_create_quotation'),
     path('production-batches/<int:pk>/collection/', ProductionBatchCollectionAPIView.as_view(), name='erp_production_batch_collection'),
     path('production-batches/<int:pk>/adjustment/', ProductionBatchAdjustmentAPIView.as_view(), name='erp_production_batch_adjustment'),
     path('production-batches/<int:pk>/history/', ProductionBatchHistoryAPIView.as_view(), name='erp_production_batch_history'),
@@ -75,6 +81,10 @@ urlpatterns = [
     path('daily-reports/', DailyBusinessReportAPIView.as_view(), name='erp_daily_reports'),
     path('expiry-alerts/', ExpiryAlertListAPIView.as_view(), name='erp_expiry_alerts'),
     path('stock/adjust/', StockAdjustmentAPIView.as_view(), name='erp_stock_adjust'),
+    path('stock-movement/', StockMovementAPIView.as_view(), name='erp_stock_movement'),
+    path('daily-register/', DailyBusinessRegisterAPIView.as_view(), name='erp_daily_register'),
     path('pending-stock-expiry-alerts/', PendingStockExpiryAlertView.as_view(), name='pending_stock_expiry_alerts'),
     path('pending-stock-expiry-alerts/action/', PendingStockExpiryAlertActionView.as_view(), name='pending_stock_expiry_alert_action'),
+    path('near-expiry-stock/', NearExpiryStockAPIView.as_view(), name='erp_near_expiry_stock'),
+    path('near-expiry-stock/<int:pk>/clearance/', NearExpiryStockClearanceAPIView.as_view(), name='erp_near_expiry_stock_clearance'),
 ]

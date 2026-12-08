@@ -24,6 +24,8 @@ from .views import (
     CustomBrandedOrderRequestView,
     CustomOrderQuotationManageView,
     CustomOrderQuotationActionView,
+    CustomerCustomPackageOptionsAPIView,
+    CustomerCustomOrderCreateAPIView,
 )
 from .wallet_views import (
     WalletDetailAPIView,
@@ -45,6 +47,8 @@ urlpatterns = [
     path('customer-outstanding/', CustomerOutstandingBreakdownAPIView.as_view(), name='orders-customer-outstanding'),
     path('bulk/', CustomerBulkOrderView.as_view(), name='bulk-orders'),
     path('custom-requests/', CustomBrandedOrderRequestView.as_view(), name='custom-branded-requests'),
+    path('custom-package-options/', CustomerCustomPackageOptionsAPIView.as_view(), name='custom-package-options'),
+    path('custom-order/', CustomerCustomOrderCreateAPIView.as_view(), name='customer-custom-order'),
     path('custom-requests/<int:request_id>/quotations/', CustomOrderQuotationManageView.as_view(), name='custom-order-quotations'),
     path('custom-quotations/<int:quotation_id>/action/', CustomOrderQuotationActionView.as_view(), name='custom-quotation-action'),
     path('razorpay/status/', RazorpayStatusAPIView.as_view(), name='razorpay-status'),

@@ -125,6 +125,7 @@ class _AdminFranchiseAccountsScreenState
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   value: mode,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Payment Mode',
                     border: OutlineInputBorder(),
@@ -141,6 +142,7 @@ class _AdminFranchiseAccountsScreenState
                 const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   value: allocMode,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Allocation Mode',
                     border: OutlineInputBorder(),

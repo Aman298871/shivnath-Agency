@@ -83,6 +83,39 @@ export default function PlantStock() {
   const [customMarginValue, setCustomMarginValue] = useState('15');
   const [customApplyGst, setCustomApplyGst] = useState(true);
   const [customAmountReceived, setCustomAmountReceived] = useState('0');
+  const [customClientEmail, setCustomClientEmail] = useState('');
+  const [customPackageName, setCustomPackageName] = useState('');
+  const [customBottleSize, setCustomBottleSize] = useState('');
+  const [customCartonType, setCustomCartonType] = useState('');
+  const [customUnitsPerBox, setCustomUnitsPerBox] = useState('24');
+  const [customTotalBoxes, setCustomTotalBoxes] = useState('');
+  const [customRequiredDeliveryDate, setCustomRequiredDeliveryDate] = useState('');
+  const [quotationCreatingId, setQuotationCreatingId] = useState(null);
+
+  // Near Expiry & Expired Stock State
+  const [nearExpiryData, setNearExpiryData] = useState({ counts: {}, batches: [] });
+  const [nearExpiryFilter, setNearExpiryFilter] = useState('at_risk');
+  const [nearExpirySearch, setNearExpirySearch] = useState('');
+  const [nearExpiryLocation, setNearExpiryLocation] = useState('');
+  const [clearanceBatch, setClearanceBatch] = useState(null);
+  const [clearanceAction, setClearanceAction] = useState('DISCOUNT_CLEARANCE');
+  const [clearanceReason, setClearanceReason] = useState('');
+  const [clearanceQty, setClearanceQty] = useState('');
+  const [clearanceDiscountPct, setClearanceDiscountPct] = useState('20');
+  const [clearanceSaving, setClearanceSaving] = useState(false);
+
+  // Simple Stock In / Out (Product Aaya / Gaya) Modal State
+  const [isMovementOpen, setIsMovementOpen] = useState(false);
+  const [movType, setMovType] = useState('STOCK_IN');
+  const [movEntityType, setMovEntityType] = useState('PRODUCT');
+  const [movEntityId, setMovEntityId] = useState('');
+  const [movUnitMode, setMovUnitMode] = useState('PETI');
+  const [movQty, setMovQty] = useState('1');
+  const [movReason, setMovReason] = useState('Customer order');
+  const [movSupplier, setMovSupplier] = useState('');
+  const [movRef, setMovRef] = useState('');
+  const [movNotes, setMovNotes] = useState('');
+  const [movSaving, setMovSaving] = useState(false);
 
   const [costingBatch, setCostingBatch] = useState(null);
   const [costingSaving, setCostingSaving] = useState(false);
@@ -149,10 +182,26 @@ export default function PlantStock() {
 
   useEffect(() => {
     const t = searchParams.get('tab');
-    if (t && ['batches', 'requests', 'raw_materials', 'central_stock'].includes(t) && t !== activeTab) {
+    if (t && ['batches', 'requests', 'raw_materials', 'central_stock', 'near_expiry'].includes(t) && t !== activeTab) {
       setActiveTab(t);
     }
   }, [searchParams, activeTab]);
+
+  const fetchNearExpiry = useCallback(async (cat = nearExpiryFilter, q = nearExpirySearch, loc = nearExpiryLocation) => {
+    try {
+      const params = new URLSearchParams();
+      if (cat) params.set('category', cat);
+      if (q) params.set('search', q);
+      if (loc) params.set('location', loc);
+      const res = await apiClient.get(`/api/inventory/near-expiry-stock/?${params.toString()}`);
+      setNearExpiryData({
+        counts: res.data?.counts || {},
+        batches: res.data?.batches || [],
+      });
+    } catch {
+      // non-fatal
+    }
+  }, [nearExpiryFilter, nearExpirySearch, nearExpiryLocation]);
 
   const fetchPlantData = useCallback(async () => {
     try {
@@ -163,6 +212,7 @@ export default function PlantStock() {
         apiClient.get('/api/inventory/raw-materials/').catch(() => ({ data: [] })),
         apiClient.get('/api/products/?all=true').catch(() => ({ data: [] })),
       ]);
+      fetchNearExpiry();
 
       setBatches(batchesRes.data?.batches || batchesRes.data?.results || (Array.isArray(batchesRes.data) ? batchesRes.data : []));
       setStockRequests(reqRes.data?.requests || reqRes.data?.results || (Array.isArray(reqRes.data) ? reqRes.data : []));
@@ -248,17 +298,34 @@ export default function PlantStock() {
   };
 
   const computeLiveCustomPricing = (qtyUnits, comps, perUnitChg, batchChg, mType, mVal, applyGstFlag, gstPct, receivedAmt) => {
-    const qty = Math.max(1, parseInt(qtyUnits || 0, 10));
-    const unitCompCost = comps.reduce((s, c) => s + (parseFloat(c.quantity_per_unit || 0) * parseFloat(c.unit_price || 0)), 0);
-    const batchProdCost = unitCompCost * qty;
+    const upb = Math.max(1, parseInt(customUnitsPerBox || 24, 10));
+    const totalBottles = Math.max(0, parseInt(qtyUnits || 0, 10));
+    const completePeti = Math.floor(totalBottles / upb);
+    const looseBottles = totalBottles % upb;
+    const boxes = parseInt(customTotalBoxes || 0, 10);
+    const petiQty = boxes > 0 ? boxes : (completePeti + (looseBottles > 0 ? looseBottles / upb : 0));
+
+    // Component rates are per INDIVIDUAL BOTTLE (unless specified as per peti)
+    const costPerBottle = comps.reduce((s, c) => {
+      const rate = parseFloat(c.quantity_per_unit || 0) * parseFloat(c.unit_price || 0);
+      return s + (c.unit_type === 'PER_PETI' ? rate / upb : rate);
+    }, 0);
+    const costPerPeti = costPerBottle * upb;
+    const batchProdCost = costPerBottle * totalBottles;
+
     const puCharge = parseFloat(perUnitChg || 0);
     const bCharge = parseFloat(batchChg || 0);
-    const effUnitCost = unitCompCost + puCharge + (bCharge / qty);
+    const effPetiCost = costPerPeti + (puCharge * upb) + (petiQty > 0 ? bCharge / petiQty : 0);
     const mv = parseFloat(mVal || 0);
-    let sellingPerUnit = effUnitCost;
-    if (mType === 'PERCENT') sellingPerUnit = effUnitCost * (1 + mv / 100);
-    else if (mType === 'FLAT_PER_UNIT') sellingPerUnit = effUnitCost + mv;
-    const totalOrderAmt = Math.round(sellingPerUnit * qty * 100) / 100;
+    let sellingPerPeti = effPetiCost;
+    if (mType === 'PERCENT') {
+      if (mv >= 100) sellingPerPeti = effPetiCost * 2;
+      else sellingPerPeti = effPetiCost / (1 - (mv / 100));
+    } else if (mType === 'FLAT_PER_UNIT') {
+      sellingPerPeti = effPetiCost + (mv * upb);
+    }
+    const sellingPerUnit = sellingPerPeti / upb;
+    const totalOrderAmt = Math.round(sellingPerUnit * totalBottles * 100) / 100;
     const disc = Math.max(0, parseFloat(customDiscountAmt || 0));
     const taxableAmt = Math.max(0, Math.round((totalOrderAmt - disc) * 100) / 100);
     const effGst = applyGstFlag && gstEnabled ? Number(gstPct || 0) : 0;
@@ -266,10 +333,16 @@ export default function PlantStock() {
     const finalAmt = Math.round((taxableAmt + gstAmt) * 100) / 100;
     const recAmt = parseFloat(receivedAmt || 0);
     return {
-      qty,
-      unitCompCost: Math.round(unitCompCost * 10000) / 10000,
+      qty: totalBottles,
+      petiQty,
+      completePeti,
+      looseBottles,
+      upb,
+      unitCompCost: Math.round(costPerBottle * 100) / 100,
+      costPerPeti: Math.round(costPerPeti * 100) / 100,
       batchProdCost: Math.round(batchProdCost * 100) / 100,
       sellingPerUnit: Math.round(sellingPerUnit * 100) / 100,
+      sellingPerPeti: Math.round(sellingPerPeti * 100) / 100,
       totalOrderAmt,
       disc,
       taxableAmt,
@@ -304,6 +377,13 @@ export default function PlantStock() {
         payload.is_custom_batch = true;
         payload.client_name = customClientName.trim();
         payload.client_contact = customClientContact.trim();
+        payload.client_email = customClientEmail.trim();
+        payload.package_name = customPackageName.trim();
+        payload.bottle_size = customBottleSize.trim();
+        payload.carton_type = customCartonType.trim();
+        payload.units_per_box = parseInt(customUnitsPerBox || 0, 10) || 0;
+        payload.total_boxes = parseInt(customTotalBoxes || 0, 10) || 0;
+        if (customRequiredDeliveryDate) payload.required_delivery_date = customRequiredDeliveryDate;
         if (customLinkedOrder.trim()) payload.linked_order = customLinkedOrder.trim();
         payload.bottle_specification = customBottleSpec.trim();
         payload.cap_specification = customCapSpec.trim();
@@ -351,6 +431,13 @@ export default function PlantStock() {
     setCostingBatch(batch);
     setCustomClientName(batch.client_name || '');
     setCustomClientContact(batch.client_contact || '');
+    setCustomClientEmail(batch.client_email || '');
+    setCustomPackageName(batch.package_name || '');
+    setCustomBottleSize(batch.bottle_size || '');
+    setCustomCartonType(batch.carton_type || '');
+    setCustomUnitsPerBox(String(batch.units_per_box ?? 24));
+    setCustomTotalBoxes(String(batch.total_boxes ?? ''));
+    setCustomRequiredDeliveryDate(batch.required_delivery_date || '');
     setCustomLinkedOrder(batch.linked_order_code || (batch.linked_order ? String(batch.linked_order) : ''));
     setCustomBottleSpec(batch.bottle_specification || '');
     setCustomCapSpec(batch.cap_specification || '');
@@ -377,6 +464,76 @@ export default function PlantStock() {
     setCustomMarginValue(String(batch.margin_value ?? 0));
     setCustomApplyGst(Number(batch.gst_rate ?? 0) > 0);
     setCustomAmountReceived(String(batch.amount_received ?? 0));
+  };
+
+  const handleGenerateQuotation = async (batch) => {
+    setQuotationCreatingId(batch.id);
+    try {
+      const res = await apiClient.post(`/api/inventory/production-batches/${batch.id}/create-quotation/`);
+      setActionMsg(res.data?.message || `Quotation ${res.data?.quotation_number || ''} linked to batch ${batch.batch_number}.`);
+      fetchPlantData();
+    } catch (err) {
+      alert(err.response?.data?.error || err.message || 'Failed to generate quotation.');
+    } finally {
+      setQuotationCreatingId(null);
+    }
+  };
+
+  const handleStockMovementSubmit = async (e) => {
+    e.preventDefault();
+    const activeProducts = products.filter((p) => (p.status || 'Active').toLowerCase() === 'active');
+    const itemsList = movEntityType === 'PRODUCT' ? activeProducts : rawMaterials.filter((r) => r.is_active !== false);
+    const targetId = movEntityId || (itemsList[0]?.id ? String(itemsList[0].id) : '');
+    if (!targetId || !movQty) {
+      alert('Please select a valid product/material and quantity.');
+      return;
+    }
+    setMovSaving(true);
+    try {
+      const res = await apiClient.post('/api/inventory/stock-movement/', {
+        movement_type: movType,
+        entity_type: movEntityType,
+        entity_id: parseInt(targetId, 10),
+        unit_mode: movUnitMode,
+        quantity: parseFloat(movQty),
+        reason: movType === 'STOCK_OUT' ? movReason : 'Stock Received',
+        supplier_name: movSupplier.trim(),
+        reference: movRef.trim(),
+        notes: movNotes.trim(),
+      });
+      setActionMsg(res.data?.message || 'Stock movement saved.');
+      setIsMovementOpen(false);
+      setMovQty('1');
+      setMovNotes('');
+      setActiveTab(movEntityType === 'RAW_MATERIAL' ? 'raw_materials' : 'central_stock');
+      await fetchPlantData();
+    } catch (err) {
+      alert(err.response?.data?.error || err.message || 'Stock movement failed.');
+    } finally {
+      setMovSaving(false);
+    }
+  };
+
+  const handleClearanceSubmit = async (e) => {
+    e.preventDefault();
+    if (!clearanceBatch) return;
+    setClearanceSaving(true);
+    try {
+      const res = await apiClient.post(`/api/inventory/near-expiry-stock/${clearanceBatch.id}/clearance/`, {
+        action: clearanceAction,
+        reason: clearanceReason.trim(),
+        quantity: clearanceAction === 'DISCOUNT_CLEARANCE' ? undefined : parseInt(clearanceQty || clearanceBatch.quantity_remaining, 10),
+        discount_percent: clearanceAction === 'DISCOUNT_CLEARANCE' ? parseFloat(clearanceDiscountPct || 0) : 0,
+      });
+      setActionMsg(res.data?.message || 'Stock clearance recorded.');
+      setClearanceBatch(null);
+      setClearanceReason('');
+      fetchPlantData();
+    } catch (err) {
+      alert(err.response?.data?.error || err.message || 'Failed to record clearance.');
+    } finally {
+      setClearanceSaving(false);
+    }
   };
 
   const handleSaveBatchCosting = async (e) => {
@@ -664,6 +821,21 @@ export default function PlantStock() {
 
           {hasPermission('inventory', 'edit') && (
             <button
+              onClick={() => {
+                const activeProds = products.filter((p) => (p.status || 'Active').toLowerCase() === 'active');
+                setMovType('STOCK_IN');
+                setMovEntityType('PRODUCT');
+                setMovEntityId(activeProds[0]?.id ? String(activeProds[0].id) : (products[0]?.id ? String(products[0].id) : ''));
+                setIsMovementOpen(true);
+              }}
+              className="inline-flex items-center space-x-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-500 cursor-pointer"
+            >
+              <span>Stock In / Out</span>
+            </button>
+          )}
+
+          {hasPermission('inventory', 'edit') && (
+            <button
               onClick={() => openNewBatchModal()}
               className="inline-flex items-center space-x-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-sky-500 cursor-pointer"
             >
@@ -723,6 +895,20 @@ export default function PlantStock() {
           <Warehouse className="h-4 w-4" />
           <span>Finished Goods Inventory ({products.length})</span>
         </button>
+
+        <button
+          onClick={() => switchTab('near_expiry')}
+          className={`pb-3 px-3 transition-colors flex items-center space-x-1.5 border-b-2 shrink-0 cursor-pointer ${activeTab === 'near_expiry' ? 'border-rose-600 text-rose-600 font-bold' : 'border-transparent text-slate-500 hover:text-slate-900'
+            }`}
+        >
+          <AlertCircle className="h-4 w-4" />
+          <span>Near Expiry & Expired</span>
+          {((nearExpiryData.counts?.expired || 0) + (nearExpiryData.counts?.expiring_10 || 0) + (nearExpiryData.counts?.expiring_30 || 0)) > 0 && (
+            <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+              {(nearExpiryData.counts?.expired || 0) + (nearExpiryData.counts?.expiring_10 || 0) + (nearExpiryData.counts?.expiring_15 || 0) + (nearExpiryData.counts?.expiring_30 || 0)}
+            </span>
+          )}
+        </button>
       </div>
 
       {/* TAB 1: PRODUCTION BATCHES */}
@@ -777,7 +963,7 @@ export default function PlantStock() {
                           )}
                         </td>
                         <td className="py-3.5 text-right">
-                          <div className="inline-flex items-center gap-1.5">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                             {hasPermission('inventory', 'edit') && (
                               <button
                                 onClick={() => openCostingModal(b)}
@@ -786,6 +972,16 @@ export default function PlantStock() {
                               >
                                 <Edit3 className="h-3 w-3" />
                                 <span>Costing</span>
+                              </button>
+                            )}
+                            {b.is_custom_batch && hasPermission('inventory', 'edit') && (
+                              <button
+                                onClick={() => handleGenerateQuotation(b)}
+                                disabled={quotationCreatingId === b.id}
+                                className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-1 font-semibold text-emerald-700 hover:bg-emerald-100 border border-emerald-200 cursor-pointer disabled:opacity-50"
+                                title="Generate / View Linked Quotation"
+                              >
+                                <span>{quotationCreatingId === b.id ? '...' : (b.linked_quotation ? `Quote #${b.linked_quotation}` : 'Quote')}</span>
                               </button>
                             )}
                             <button
@@ -1076,7 +1272,9 @@ export default function PlantStock() {
                         <td className="py-3.5 font-mono text-slate-600">{p.sku}</td>
                         <td className="py-3.5 text-slate-600">{p.size || p.unit || 'Packaged'}</td>
                         <td className="py-3.5">
-                          <span className={`font-bold text-sm ${stock <= 0 ? 'text-rose-600 font-extrabold' : 'text-slate-900'}`}>{stock} units</span>
+                          <span className={`font-bold text-sm ${stock <= 0 ? 'text-rose-600 font-extrabold' : 'text-slate-900'}`}>
+                            {Math.floor(stock / Math.max(1, p.units_per_case || 24))} Peti ({stock} units)
+                          </span>
                         </td>
                         <td className="py-3.5">
                           <span
@@ -1255,14 +1453,25 @@ export default function PlantStock() {
               </div>
             )}
 
-            {/* Custom Branded Batch Component-Wise Costing Toggle */}
-            <label className="flex items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 cursor-pointer">
-              <div>
-                <span className="font-bold text-indigo-950 block">Custom Branded Batch & Component Costing</span>
-                <span className="text-[11px] text-indigo-700">Configure custom component prices, charges, margin & GST only for this batch</span>
-              </div>
-              <input type="checkbox" checked={isCustomBatch} onChange={(e) => setIsCustomBatch(e.target.checked)} />
-            </label>
+            {/* Standard vs Custom Branded Package Mode Switcher */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1.5">
+              <button
+                type="button"
+                onClick={() => setIsCustomBatch(false)}
+                className={`rounded-lg px-3 py-2 text-left transition-all cursor-pointer ${!isCustomBatch ? 'bg-white shadow-sm text-sky-700 font-bold' : 'text-slate-600 hover:text-slate-900'}`}
+              >
+                <div className="text-xs font-bold">1. Standard Production Batch</div>
+                <div className="text-[10px] text-slate-500">Standard SKU bottling &amp; BOM deduction</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsCustomBatch(true)}
+                className={`rounded-lg px-3 py-2 text-left transition-all cursor-pointer ${isCustomBatch ? 'bg-indigo-600 shadow-sm text-white font-bold' : 'text-slate-600 hover:text-slate-900'}`}
+              >
+                <div className="text-xs font-bold">2. Custom Branded Package</div>
+                <div className="text-[10px] opacity-85">Client specs, box calc, component costing &amp; GST</div>
+              </button>
+            </div>
 
             {isCustomBatch && (() => {
               const live = computeLiveCustomPricing(
@@ -1278,21 +1487,63 @@ export default function PlantStock() {
               );
               return (
                 <div className="rounded-xl border border-slate-200 p-3 space-y-2.5 bg-white">
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">Client / Brand Name *</label>
                       <input value={customClientName} onChange={(e) => setCustomClientName(e.target.value)} placeholder="e.g. Digital Marketing Wala" className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" />
                     </div>
                     <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Customer Contact</label>
-                      <input value={customClientContact} onChange={(e) => setCustomClientContact(e.target.value)} placeholder="Phone / Email" className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" />
+                      <label className="block font-semibold text-slate-700 mb-1">Customer Phone</label>
+                      <input value={customClientContact} onChange={(e) => setCustomClientContact(e.target.value)} placeholder="98XXXXXXXX" className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Customer Email</label>
+                      <input type="email" value={customClientEmail} onChange={(e) => setCustomClientEmail(e.target.value)} placeholder="client@brand.com" className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Custom Package Name</label>
+                      <input value={customPackageName} onChange={(e) => setCustomPackageName(e.target.value)} placeholder="e.g. Event 500ml Gold Pack" className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Total Boxes × Units/Box</label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min="0"
+                          placeholder="Boxes"
+                          value={customTotalBoxes}
+                          onChange={(e) => {
+                            const boxes = e.target.value;
+                            setCustomTotalBoxes(boxes);
+                            const bNum = parseInt(boxes || 0, 10);
+                            const uNum = parseInt(customUnitsPerBox || 0, 10);
+                            if (bNum > 0 && uNum > 0) setBatchQuantity(String(bNum * uNum));
+                          }}
+                          className="w-1/2 rounded-lg border border-slate-200 px-2 py-1.5"
+                        />
+                        <span className="text-slate-400">×</span>
+                        <input
+                          type="number"
+                          min="1"
+                          placeholder="Units/Box"
+                          value={customUnitsPerBox}
+                          onChange={(e) => {
+                            const upb = e.target.value;
+                            setCustomUnitsPerBox(upb);
+                            const bNum = parseInt(customTotalBoxes || 0, 10);
+                            const uNum = parseInt(upb || 0, 10);
+                            if (bNum > 0 && uNum > 0) setBatchQuantity(String(bNum * uNum));
+                          }}
+                          className="w-1/2 rounded-lg border border-slate-200 px-2 py-1.5"
+                        />
+                      </div>
                     </div>
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">Linked Order ID</label>
                       <input value={customLinkedOrder} onChange={(e) => setCustomLinkedOrder(e.target.value)} placeholder="e.g. 1001" className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" />
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">Bottle Design / Spec</label>
                       <input value={customBottleSpec} onChange={(e) => setCustomBottleSpec(e.target.value)} placeholder="e.g. 500ml Embossed PET" className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" />
@@ -1330,11 +1581,11 @@ export default function PlantStock() {
                       </select>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <input value={customBrandingNotes} onChange={(e) => setCustomBrandingNotes(e.target.value)} placeholder="Branding / Artwork Notes" className="rounded-lg border border-slate-200 px-2.5 py-1.5" />
                     <input value={customSpecialInstr} onChange={(e) => setCustomSpecialInstr(e.target.value)} placeholder="Special Instructions" className="rounded-lg border border-slate-200 px-2.5 py-1.5" />
                   </div>
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-bold text-slate-800">Component Costs (Per Unit)</span>
                     <button
                       type="button"
@@ -1346,7 +1597,7 @@ export default function PlantStock() {
                   </div>
                   <div className="space-y-1.5 max-h-40 overflow-y-auto">
                     {customComponents.map((c, idx) => (
-                      <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                      <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-1.5 items-center">
                         <input
                           placeholder="Component"
                           value={c.component_name}
@@ -1415,12 +1666,12 @@ export default function PlantStock() {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
                       <input type="checkbox" checked={customApplyGst} onChange={(e) => setCustomApplyGst(e.target.checked)} />
                       <span>Apply Centralized GST ({gstEnabled ? activeGstRate : 0}%)</span>
                     </label>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-[10px] text-slate-500">Discount (₹):</span>
                       <input type="number" step="0.01" value={customDiscountAmt} onChange={(e) => setCustomDiscountAmt(e.target.value)} className="w-20 rounded border border-slate-200 px-2 py-1 text-right" />
                       <span className="text-[10px] text-slate-500">Advance Recd (₹):</span>
@@ -1429,10 +1680,48 @@ export default function PlantStock() {
                   </div>
 
                   <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5 text-[11px] space-y-1">
-                    <div className="flex justify-between"><span>Cost / Unit:</span><strong>₹{live.unitCompCost.toFixed(2)} (Batch Prod: ₹{live.batchProdCost.toLocaleString('en-IN')})</strong></div>
-                    <div className="flex justify-between"><span>Selling Price / Unit:</span><strong>₹{live.sellingPerUnit.toFixed(2)}</strong></div>
-                    <div className="flex justify-between"><span>Taxable Total + GST ({live.effGst}%):</span><strong>₹{live.totalOrderAmt.toFixed(2)} + ₹{live.gstAmt.toFixed(2)}</strong></div>
-                    <div className="flex justify-between font-bold text-indigo-800 border-t border-slate-200 pt-1"><span>Final Order Total (Balance Due: ₹{live.balanceDue.toFixed(2)}):</span><span>₹{live.finalAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>
+                    <div className="flex justify-between">
+                      <span>Total Manufactured:</span>
+                      <strong>
+                        {live.completePeti} Peti {live.looseBottles > 0 ? `+ ${live.looseBottles} Loose Bottles` : ''} ({live.qty.toLocaleString('en-IN')} Total Bottles @ {live.upb}/Peti)
+                      </strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Component Cost / Bottle:</span>
+                      <strong>₹{live.unitCompCost.toFixed(2)} / bottle</strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Component Cost / Peti ({live.upb} Bottles):</span>
+                      <strong>₹{live.costPerPeti.toFixed(2)} / Peti (Total Direct Cost: ₹{live.batchProdCost.toLocaleString('en-IN')})</strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Selling Price / Peti:</span>
+                      <strong>₹{live.sellingPerPeti.toFixed(2)} / Peti (₹{live.sellingPerUnit.toFixed(2)} / bottle)</strong>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Subtotal ({live.petiQty.toFixed(2)} Peti × ₹{live.sellingPerPeti.toFixed(2)}) − Discount (₹{live.disc.toFixed(2)}):</span>
+                      <strong>₹{live.taxableAmt.toFixed(2)} + GST ₹{live.gstAmt.toFixed(2)} ({live.effGst}%)</strong>
+                    </div>
+                    <div className="flex justify-between font-bold text-indigo-800 border-t border-slate-200 pt-1">
+                      <span>Final Order Total (Balance Due: ₹{live.balanceDue.toFixed(2)}):</span>
+                      <span>₹{live.finalAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                    </div>
+                  </div>
+
+                  {/* Bottle Label & Package Design Preview */}
+                  <div className="rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50 to-sky-50 p-3 text-[11px]">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="font-extrabold uppercase tracking-wider text-indigo-900">Bottle Label &amp; Package Design Preview</span>
+                      <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-indigo-700 border border-indigo-200">
+                        {customClientName.trim() ? 'CLIENT CUSTOM BRAND' : 'SHIVNATH AGENCIES DEFAULT'}
+                      </span>
+                    </div>
+                    <div className="font-bold text-slate-900 text-xs">
+                      {customClientName.trim() || 'SHIVNATH AGENCIES'} — {customPackageName.trim() || 'Custom Branded Water Pack'}
+                    </div>
+                    <div className="text-slate-600 mt-0.5">
+                      Bottle: {customBottleSize || customBottleSpec || 'Standard PET'} • Cap: {customCapSpec || 'Standard Seal'} • Label: {customLabelReq || 'Waterproof Branded Sticker'} • Packaging: {customPackagingReq || customCartonType || `${live.upb} Bottles/Peti`}
+                    </div>
                   </div>
                 </div>
               );
@@ -1452,9 +1741,17 @@ export default function PlantStock() {
       {adjustBatchModal && (
         <Modal isOpen={true} onClose={() => setAdjustBatchModal(null)} title={`Adjust Batch Stock — ${adjustBatchModal.batch_number}`}>
           <form onSubmit={handleBatchAdjustment} className="space-y-3 text-xs">
+            <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5 text-[11px] text-slate-700">
+              Remaining in Batch: <strong>{adjustBatchModal.quantity_remaining_company ?? 0} units</strong>
+              {adjustBatchModal.units_per_box ? ` (${Math.floor((adjustBatchModal.quantity_remaining_company ?? 0) / adjustBatchModal.units_per_box)} Peti @ ${adjustBatchModal.units_per_box}/Peti)` : ''}
+            </div>
             <select value={batchAdjType} onChange={(e) => setBatchAdjType(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 bg-white">
-              <option value="ADD">Add Stock (+)</option>
-              <option value="SUBTRACT">Deduct / Wastage (-)</option>
+              <option value="WASTAGE">Deduct / Wastage (-)</option>
+              <option value="DAMAGE">Damaged Stock (-)</option>
+              <option value="EXPIRY">Expired Stock Disposal (-)</option>
+              <option value="RETURN">Customer Return (Pending QC)</option>
+              <option value="ADD">Authorized Addition (+)</option>
+              <option value="AUDIT_ADJUSTMENT">Set Audited Physical Balance</option>
             </select>
             <input type="number" required min="1" placeholder="Quantity" value={batchAdjQty} onChange={(e) => setBatchAdjQty(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2" />
             <textarea required rows={2} placeholder="Audit reason..." value={batchAdjReason} onChange={(e) => setBatchAdjReason(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2" />
@@ -1836,6 +2133,280 @@ export default function PlantStock() {
               <button type="button" onClick={() => setSelectedAdjustProduct(null)} className="rounded-lg border border-slate-200 px-3 py-2 font-semibold text-slate-600">Cancel</button>
               <button type="submit" disabled={isSubmittingAdjust} className="rounded-lg bg-sky-600 px-4 py-2 font-semibold text-white hover:bg-sky-500 disabled:opacity-50">
                 {isSubmittingAdjust ? 'Updating...' : 'Save Stock Adjustment'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* TAB 5: NEAR EXPIRY & EXPIRED STOCK */}
+      {activeTab === 'near_expiry' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            {[
+              { key: 'expired', label: 'Expired Batches', val: nearExpiryData.counts?.expired || 0, cls: 'border-rose-200 bg-rose-50 text-rose-700' },
+              { key: 'expiring_7', label: 'Expiring ≤ 7 Days', val: nearExpiryData.counts?.expiring_7 || 0, cls: 'border-red-200 bg-red-50 text-red-700' },
+              { key: 'expiring_10', label: 'Expiring ≤ 10 Days', val: nearExpiryData.counts?.expiring_10 || 0, cls: 'border-amber-200 bg-amber-50 text-amber-800' },
+              { key: 'expiring_15', label: 'Expiring ≤ 15 Days', val: nearExpiryData.counts?.expiring_15 || 0, cls: 'border-yellow-200 bg-yellow-50 text-yellow-800' },
+              { key: 'expiring_30', label: 'Expiring ≤ 30 Days', val: nearExpiryData.counts?.expiring_30 || 0, cls: 'border-sky-200 bg-sky-50 text-sky-800' },
+            ].map((card) => (
+              <button
+                key={card.key}
+                onClick={() => { setNearExpiryFilter(card.key); fetchNearExpiry(card.key, nearExpirySearch, nearExpiryLocation); }}
+                className={`rounded-xl border p-3 text-left transition cursor-pointer ${card.cls} ${nearExpiryFilter === card.key ? 'ring-2 ring-offset-1 ring-slate-900' : ''}`}
+              >
+                <div className="text-[11px] font-semibold uppercase">{card.label}</div>
+                <div className="text-xl font-bold mt-1">{card.val}</div>
+              </button>
+            ))}
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center gap-2 justify-between">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={nearExpiryFilter}
+                  onChange={(e) => { setNearExpiryFilter(e.target.value); fetchNearExpiry(e.target.value, nearExpirySearch, nearExpiryLocation); }}
+                  className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs bg-white"
+                >
+                  <option value="at_risk">All At-Risk (≤ 30d &amp; Expired)</option>
+                  <option value="expired">Expired Only</option>
+                  <option value="expiring_7">Expiring ≤ 7 Days</option>
+                  <option value="expiring_10">Expiring ≤ 10 Days</option>
+                  <option value="expiring_15">Expiring ≤ 15 Days</option>
+                  <option value="expiring_30">Expiring ≤ 30 Days</option>
+                  <option value="all">All Batches with Expiry</option>
+                </select>
+                <input
+                  value={nearExpirySearch}
+                  onChange={(e) => setNearExpirySearch(e.target.value)}
+                  placeholder="Batch or product..."
+                  className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                />
+                <input
+                  value={nearExpiryLocation}
+                  onChange={(e) => setNearExpiryLocation(e.target.value)}
+                  placeholder="Location / Plant..."
+                  className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                />
+                <button
+                  onClick={() => fetchNearExpiry(nearExpiryFilter, nearExpirySearch, nearExpiryLocation)}
+                  className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+                >
+                  Filter
+                </button>
+              </div>
+              <div className="text-xs text-slate-600 font-semibold">
+                At-Risk Stock: {(nearExpiryData.counts?.total_at_risk_units || 0).toLocaleString('en-IN')} units (₹{Number(nearExpiryData.counts?.total_at_risk_value || 0).toLocaleString('en-IN')})
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500 font-semibold">
+                    <th className="py-2">Batch</th>
+                    <th className="py-2">Product</th>
+                    <th className="py-2">Location</th>
+                    <th className="py-2">Remaining</th>
+                    <th className="py-2">Expiry Date</th>
+                    <th className="py-2">Days Left</th>
+                    <th className="py-2 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {nearExpiryData.batches.length === 0 ? (
+                    <tr><td colSpan="7" className="py-8 text-center text-slate-400">No batches matching expiry filter.</td></tr>
+                  ) : nearExpiryData.batches.map((b) => (
+                    <tr key={b.id} className="hover:bg-slate-50">
+                      <td className="py-2.5 font-mono font-bold text-slate-900">{b.batch_code}</td>
+                      <td className="py-2.5 font-semibold text-slate-800">{b.product_name}</td>
+                      <td className="py-2.5 text-slate-600">{b.warehouse_location}</td>
+                      <td className="py-2.5 font-bold">{b.quantity_remaining}</td>
+                      <td className="py-2.5">{b.expiry_date}</td>
+                      <td className="py-2.5">
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${b.days_to_expiry < 0 ? 'bg-rose-100 text-rose-700' : b.days_to_expiry <= 10 ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-700'}`}>
+                          {b.days_to_expiry < 0 ? `Expired (${Math.abs(b.days_to_expiry)}d ago)` : `${b.days_to_expiry}d left`}
+                        </span>
+                      </td>
+                      <td className="py-2.5 text-right">
+                        <button
+                          onClick={() => { setClearanceBatch(b); setClearanceQty(String(b.quantity_remaining)); setClearanceReason(''); }}
+                          className="rounded-md bg-rose-50 border border-rose-200 px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                        >
+                          Clear / Write-off
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* SIMPLE STOCK IN / OUT (PRODUCT AAYA / GAYA) MODAL */}
+      {isMovementOpen && (() => {
+        const activeProducts = products.filter((p) => (p.status || 'Active').toLowerCase() === 'active');
+        const itemsList = movEntityType === 'PRODUCT' ? activeProducts : rawMaterials.filter((r) => r.is_active !== false);
+        const effectiveEntityId = movEntityId || (itemsList[0]?.id ? String(itemsList[0].id) : '');
+        const selProd = movEntityType === 'PRODUCT' ? activeProducts.find((p) => String(p.id) === String(effectiveEntityId)) : null;
+        const upb = selProd?.units_per_case || selProd?.units_per_box || 24;
+        const qVal = parseFloat(movQty || 0);
+        const movBottles = movUnitMode === 'PETI' ? Math.round(qVal * upb) : Math.round(qVal);
+        const prevStock = selProd?.stock ?? 0;
+        const prevPeti = Math.floor(prevStock / upb);
+        const prevLoose = prevStock % upb;
+
+        const newStock = movType === 'STOCK_IN' ? prevStock + movBottles : Math.max(0, prevStock - movBottles);
+        const newPeti = Math.floor(newStock / upb);
+        const newLoose = newStock % upb;
+
+        return (
+          <Modal isOpen={true} onClose={() => setIsMovementOpen(false)} title="Stock In / Out (Product Aaya / Gaya)" maxWidth="max-w-md">
+            <form onSubmit={handleStockMovementSubmit} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => setMovType('STOCK_IN')} className={`rounded-lg py-2 font-bold cursor-pointer ${movType === 'STOCK_IN' ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-700'}`}>Product Aaya (Stock In)</button>
+                <button type="button" onClick={() => setMovType('STOCK_OUT')} className={`rounded-lg py-2 font-bold cursor-pointer ${movType === 'STOCK_OUT' ? 'bg-rose-600 text-white' : 'bg-slate-100 text-slate-700'}`}>Product Gaya (Stock Out)</button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <select value={movEntityType} onChange={(e) => { const nt = e.target.value; setMovEntityType(nt); setMovEntityId(nt === 'PRODUCT' ? (activeProducts[0]?.id ? String(activeProducts[0].id) : '') : (rawMaterials[0]?.id ? String(rawMaterials[0].id) : '')); }} className="rounded-lg border border-slate-200 px-2.5 py-2 bg-white">
+                  <option value="PRODUCT">Finished Product</option>
+                  <option value="RAW_MATERIAL">Raw Material</option>
+                </select>
+                {movEntityType === 'PRODUCT' && (
+                  <select value={movUnitMode} onChange={(e) => setMovUnitMode(e.target.value)} className="rounded-lg border border-slate-200 px-2.5 py-2 bg-white">
+                    <option value="PETI">Peti / Box</option>
+                    <option value="UNIT">Bottle / Unit</option>
+                  </select>
+                )}
+              </div>
+
+              {itemsList.length === 0 ? (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-[11px] text-rose-800 space-y-2">
+                  <p className="font-bold">No active {movEntityType === 'PRODUCT' ? 'finished products' : 'raw materials'} found.</p>
+                  <button type="button" onClick={fetchPlantData} className="rounded bg-rose-600 px-2.5 py-1 text-white font-bold cursor-pointer">
+                    Refresh Catalog Data
+                  </button>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Select Item *</label>
+                  <select
+                    value={effectiveEntityId}
+                    onChange={(e) => setMovEntityId(e.target.value)}
+                    required
+                    className="w-full rounded-lg border border-slate-200 px-2.5 py-2 bg-white font-medium text-slate-900"
+                  >
+                    <option value="" disabled>-- Select {movEntityType === 'PRODUCT' ? 'Finished Product' : 'Raw Material'} --</option>
+                    {itemsList.map((it) => {
+                      const cat = it.category_name || (typeof it.category === 'object' ? it.category?.name : it.category) || 'Bottle';
+                      return (
+                        <option key={it.id} value={String(it.id)}>
+                          {it.name} {it.sku ? `(${it.sku})` : ''} — [{cat}]
+                        </option>
+                      );
+                    })}
+                  </select>
+                  {movEntityType === 'PRODUCT' && selProd && (
+                    <div className="mt-1 text-[11px] text-slate-600 font-medium">
+                      Current Existing Stock: <strong>{prevPeti} Peti {prevLoose > 0 ? `+ ${prevLoose} Loose` : ''}</strong> ({prevStock} Total Bottles @ {upb}/Peti)
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Actual {movType === 'STOCK_IN' ? 'Received' : 'Issued'} Quantity *</label>
+                  <input type="number" step="0.01" min="0.01" required value={movQty} onChange={(e) => setMovQty(e.target.value)} placeholder="e.g. 2, 5, 10" className="w-full rounded-lg border border-slate-200 px-2.5 py-2 font-bold text-slate-900" />
+                </div>
+                {movEntityType === 'PRODUCT' && (
+                  <div>
+                    <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Units / Peti Multiplier</label>
+                    <input type="number" min="1" value={upb} readOnly className="w-full rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-2 font-bold text-slate-700" />
+                  </div>
+                )}
+              </div>
+
+              {movEntityType === 'PRODUCT' && qVal > 0 && (
+                <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 text-[11px] space-y-1.5">
+                  <div className="flex justify-between text-slate-700">
+                    <span>Item Selected:</span>
+                    <strong>{selProd?.name || 'Finished Product'}</strong>
+                  </div>
+                  <div className="flex justify-between text-slate-700">
+                    <span>Current Existing Stock:</span>
+                    <span>{prevPeti} Peti {prevLoose > 0 ? `+ ${prevLoose} Loose` : ''} ({prevStock} Bottles)</span>
+                  </div>
+                  <div className={`flex justify-between font-bold ${movType === 'STOCK_IN' ? 'text-emerald-700' : 'text-rose-700'}`}>
+                    <span>{movType === 'STOCK_IN' ? 'Product Aaya (Stock In):' : 'Product Gaya (Stock Out):'}</span>
+                    <span>{movType === 'STOCK_IN' ? '+' : '−'} {qVal} {movUnitMode === 'PETI' ? 'Peti' : 'Bottles'} ({movBottles} Bottles)</span>
+                  </div>
+                  <div className="flex justify-between font-extrabold text-indigo-900 border-t border-indigo-200 pt-1 text.xs">
+                    <span>Updated New Stock:</span>
+                    <span>{newPeti} Peti {newLoose > 0 ? `+ ${newLoose} Loose` : ''} ({newStock} Total Bottles)</span>
+                  </div>
+                </div>
+              )}
+
+              {movType === 'STOCK_OUT' ? (
+                <select value={movReason} onChange={(e) => setMovReason(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-2 bg-white">
+                  {['Customer order', 'Franchise order', 'Production consumption', 'Damaged product', 'Expired product', 'Internal use', 'Stock transfer', 'Other'].map((r) => (
+                    <option key={r} value={r}>{r}</option>
+                  ))}
+                </select>
+              ) : (
+                <input value={movSupplier} onChange={(e) => setMovSupplier(e.target.value)} placeholder="Supplier / Source (optional)" className="w-full rounded-lg border border-slate-200 px-2.5 py-2" />
+              )}
+              <input value={movRef} onChange={(e) => setMovRef(e.target.value)} placeholder="Invoice / Ref # (optional)" className="w-full rounded-lg border border-slate-200 px-2.5 py-2" />
+              <textarea rows="2" value={movNotes} onChange={(e) => setMovNotes(e.target.value)} placeholder="Notes" className="w-full rounded-lg border border-slate-200 px-2.5 py-2" />
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button type="button" onClick={() => setIsMovementOpen(false)} className="rounded-lg border border-slate-200 px-3 py-2 font-semibold text-slate-600">Cancel</button>
+                <button type="submit" disabled={movSaving} className={`rounded-lg px-4 py-2 font-semibold text-white cursor-pointer disabled:opacity-50 ${movType === 'STOCK_IN' ? 'bg-emerald-600' : 'bg-rose-600'}`}>
+                  {movSaving ? 'Saving...' : 'Confirm Movement'}
+                </button>
+              </div>
+            </form>
+          </Modal>
+        );
+      })()}
+
+      {/* NEAR EXPIRY CLEARANCE / WRITE-OFF MODAL */}
+      {clearanceBatch && (
+        <Modal isOpen={true} onClose={() => setClearanceBatch(null)} title={`Stock Clearance / Write-Off — ${clearanceBatch.batch_code}`} maxWidth="max-w-md">
+          <form onSubmit={handleClearanceSubmit} className="space-y-3 text-xs">
+            <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+              <div className="font-bold text-slate-900">{clearanceBatch.product_name}</div>
+              <div className="text-slate-600">Remaining: <strong>{clearanceBatch.quantity_remaining}</strong> units • Expiry: <strong>{clearanceBatch.expiry_date}</strong></div>
+            </div>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Action *</label>
+              <select value={clearanceAction} onChange={(e) => setClearanceAction(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 bg-white">
+                <option value="DISCOUNT_CLEARANCE">Discounted Clearance Sale (Keep Stock)</option>
+                <option value="WRITE_OFF_EXPIRED">Write-Off Expired Stock (Audit Ledger)</option>
+                <option value="WRITE_OFF_DAMAGED">Write-Off Damaged Stock (Audit Ledger)</option>
+              </select>
+            </div>
+            {clearanceAction === 'DISCOUNT_CLEARANCE' ? (
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Clearance Discount (%)</label>
+                <input type="number" step="0.1" value={clearanceDiscountPct} onChange={(e) => setClearanceDiscountPct(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2" />
+              </div>
+            ) : (
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Write-Off Quantity *</label>
+                <input type="number" min="1" max={clearanceBatch.quantity_remaining} required value={clearanceQty} onChange={(e) => setClearanceQty(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2" />
+              </div>
+            )}
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Mandatory Audit Reason *</label>
+              <textarea rows="2" required value={clearanceReason} onChange={(e) => setClearanceReason(e.target.value)} placeholder="Explain clearance or write-off reason for audit trail..." className="w-full rounded-lg border border-slate-200 px-3 py-2" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button type="button" onClick={() => setClearanceBatch(null)} className="rounded-lg border border-slate-200 px-3 py-2 font-semibold text-slate-600">Cancel</button>
+              <button type="submit" disabled={clearanceSaving} className="rounded-lg bg-rose-600 px-4 py-2 font-semibold text-white hover:bg-rose-700 disabled:opacity-50">
+                {clearanceSaving ? 'Saving...' : 'Confirm & Log Audit'}
               </button>
             </div>
           </form>

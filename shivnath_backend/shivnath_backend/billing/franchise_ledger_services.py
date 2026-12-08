@@ -830,7 +830,7 @@ def export_franchise_statement(dealer, fmt='csv', start_date=None, end_date=None
     from billing.models import CompanyBillingProfile
 
     company = CompanyBillingProfile.objects.filter(is_configured=True).first() or CompanyBillingProfile.objects.first()
-    company_name = (company.trade_name if company and company.trade_name else (company.legal_name if company and company.legal_name else 'Shivnath Packaged Drinking Water')).strip()
+    company_name = (company.trade_name if company and company.trade_name else (company.legal_name if company and company.legal_name else 'SHIVNATH AGENCIES')).strip()
 
     canvas = _PDFPageCanvas()
 

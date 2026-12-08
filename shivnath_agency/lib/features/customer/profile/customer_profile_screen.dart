@@ -1862,6 +1862,8 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
           ),
         ],
         const SizedBox(height: 14),
+        _buildServiceTerritoryCard(),
+        const SizedBox(height: 10),
         _ProfileTile(
           icon: Icons.person_outline,
           title: 'Personal Information',

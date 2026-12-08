@@ -15,6 +15,7 @@ import '../products/category_products_screen.dart';
 import '../products/product_detail_screen.dart';
 import '../products/customer_products_screen.dart';
 import '../orders/customer_orders_screen.dart';
+import '../orders/custom_order_screen.dart';
 import '../../../core/widgets/support_desk_modal.dart';
 import '../../../core/widgets/product_thumbnail.dart';
 import '../../../core/providers/wallet_provider.dart';
@@ -570,6 +571,49 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   ),
                 ),
               ],
+            ),
+
+            const SizedBox(height: 14),
+
+            InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const CustomOrderScreen()),
+                );
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF4F46E5), Color(0xFF0284C7)],
+                  ),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(Icons.workspace_premium_rounded, color: Colors.white, size: 22),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Custom Branded Package (Peti Order)',
+                            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13.5),
+                          ),
+                          Text(
+                            'Customize bottle size, sticker, packaging & order in Peti',
+                            style: TextStyle(color: Colors.white70, fontSize: 11.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(Icons.arrow_forward_ios_rounded, color: Colors.white, size: 15),
+                  ],
+                ),
+              ),
             ),
 
             const SizedBox(height: 24),

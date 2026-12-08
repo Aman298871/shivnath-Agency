@@ -1105,3 +1105,105 @@ class AdminChatConversationDetailView(APIView):
             }
         }, status=status.HTTP_200_OK)
 
+
+class QuotationConvertToOrderView(APIView):
+    """
+    POST /api/chat/quotations/<int:pk>/convert-to-order/
+    Converts an approved/published Quotation into an Order idempotently and links any ProductionBatch.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        from decimal import Decimal
+        from django.db import transaction
+        from django.utils import timezone
+        from orders.models import Order, OrderItem
+        from inventory.models import ProductionBatch
+
+        if not (request.user.is_staff or request.user.is_superuser or getattr(getattr(request.user, 'profile', None), 'role', '') in ('admin', 'staff', 'plant_manager')):
+            return Response({'success': False, 'error': 'Admin permission required.'}, status=status.HTTP_403_FORBIDDEN)
+
+        with transaction.atomic():
+            try:
+                quotation = Quotation.objects.select_for_update().select_related('franchise', 'product').get(pk=pk, is_active=True)
+            except Quotation.DoesNotExist:
+                return Response({'success': False, 'error': 'Quotation not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+            snap = dict(quotation.financial_snapshot or {})
+            existing_order_id = snap.get('converted_order_id')
+            if existing_order_id:
+                existing = Order.objects.filter(id=existing_order_id).first()
+                if existing:
+                    return Response({
+                        'success': True,
+                        'already_converted': True,
+                        'order_id': existing.id,
+                        'order_code': existing.order_code,
+                        'message': f'Quotation {quotation.quotation_number} is already converted to Order {existing.order_code}.',
+                    })
+
+            if quotation.status not in ('accepted', 'published'):
+                return Response({
+                    'success': False,
+                    'error': f'Cannot convert quotation with status "{quotation.status}".',
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+            client_name = (
+                (quotation.franchise.business_name if quotation.franchise else '')
+                or snap.get('client_name')
+                or quotation.title
+            )[:255]
+            city = (quotation.franchise.city if quotation.franchise and quotation.franchise.city else 'Raipur')[:100]
+
+            items = quotation.items_json if isinstance(quotation.items_json, list) else []
+            total_qty = sum(int(it.get('quantity') or 0) for it in items) or 1
+            taxable = Decimal(str(quotation.taxable_amount or quotation.total_price or 0))
+            tax_amt = Decimal(str(quotation.total_tax or 0))
+            grand_total = Decimal(str(quotation.final_amount or (taxable + tax_amt)))
+            advance_paid = Decimal(str(snap.get('advance_paid') or 0))
+
+            order = Order.objects.create(
+                created_by=quotation.franchise.user if (quotation.franchise and quotation.franchise.user) else request.user,
+                serving_franchise=quotation.franchise,
+                franchise_name=client_name,
+                city=city,
+                items_count=total_qty,
+                amount=taxable,
+                tax_amount=tax_amt,
+                grand_total=grand_total,
+                status='plant_approval',
+                payment_status='partial' if 0 < advance_paid < grand_total else ('paid' if advance_paid >= grand_total and grand_total > 0 else 'pending'),
+                order_source='DIRECT_COMPANY',
+            )
+
+            if quotation.product:
+                unit_p = Decimal(str(quotation.unit_price or 0))
+                OrderItem.objects.create(
+                    order=order,
+                    product=quotation.product,
+                    product_name=quotation.product.name,
+                    quantity=total_qty,
+                    unit_price=unit_p,
+                    total_price=taxable,
+                )
+
+            if quotation.status != 'accepted':
+                quotation.status = 'accepted'
+                quotation.accepted_at = timezone.now()
+                quotation.accepted_by = request.user
+            snap['converted_order_id'] = order.id
+            snap['converted_order_code'] = order.order_code
+            quotation.financial_snapshot = snap
+            quotation.save(update_fields=['status', 'accepted_at', 'accepted_by', 'financial_snapshot', 'updated_at'])
+
+            ProductionBatch.objects.filter(linked_quotation=quotation, linked_order__isnull=True).update(linked_order=order)
+
+            return Response({
+                'success': True,
+                'order_id': order.id,
+                'order_code': order.order_code,
+                'quotation_id': quotation.id,
+                'message': f'Quotation {quotation.quotation_number} converted to Order {order.order_code}.',
+            }, status=status.HTTP_201_CREATED)
+
+

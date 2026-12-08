@@ -612,6 +612,7 @@ class _ProductPricingDialogState extends State<ProductPricingDialog> {
                       const SizedBox(height: 6),
                       DropdownButtonFormField<String>(
                         initialValue: _unit,
+                        isExpanded: true,
                         decoration: _inputDecoration(null, Icons.scale_outlined),
                         items: _unitOptions
                             .map((u) => DropdownMenuItem(value: u, child: Text(u)))
@@ -656,6 +657,7 @@ class _ProductPricingDialogState extends State<ProductPricingDialog> {
                 const SizedBox(height: 6),
                 DropdownButtonFormField<String>(
                   initialValue: _unit,
+                  isExpanded: true,
                   decoration: _inputDecoration(null, Icons.scale_outlined),
                   items: _unitOptions
                       .map((u) => DropdownMenuItem(value: u, child: Text(u)))

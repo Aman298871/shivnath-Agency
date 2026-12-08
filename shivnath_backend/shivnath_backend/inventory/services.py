@@ -89,7 +89,28 @@ def apply_custom_batch_pricing_atomic(batch, data, actor=None, is_initial=False)
     """
     from billing.tax_calculator import get_active_gst_config
 
-    qty = Decimal(str(batch.quantity_produced_units or 0))
+    if data.get('units_per_box') not in (None, ''):
+        try:
+            batch.units_per_box = max(1, int(data.get('units_per_box')))
+        except (TypeError, ValueError):
+            pass
+    if data.get('total_boxes') not in (None, ''):
+        try:
+            batch.total_boxes = max(0, int(data.get('total_boxes')))
+        except (TypeError, ValueError):
+            pass
+    if data.get('costing_unit') in ('PETI', 'UNIT', 'peti', 'unit'):
+        batch.costing_unit = str(data.get('costing_unit')).upper()
+    elif not batch.costing_unit:
+        batch.costing_unit = 'PETI'
+
+    upb = max(1, int(batch.units_per_box or 24))
+    peti_count = int(batch.total_boxes or (int(batch.quantity_produced_units or 0) // upb) or 0)
+    if peti_count <= 0 and batch.costing_unit == 'PETI':
+        peti_count = max(1, int(batch.quantity_produced_units or 1))
+    peti_qty = Decimal(str(max(1, peti_count)))
+    qty = Decimal(str(batch.quantity_produced_units or (peti_count * upb) or 0))
+    cost_multiplier = peti_qty if batch.costing_unit == 'PETI' else qty
     old_summary = {
         'unit_production_cost': float(batch.unit_production_cost or 0),
         'additional_charges': float(batch.additional_charges or 0),
@@ -129,7 +150,7 @@ def apply_custom_batch_pricing_atomic(batch, data, actor=None, is_initial=False)
             qpu = Decimal(str(item.get('quantity_per_unit') if item.get('quantity_per_unit') is not None else '1'))
             uprice = Decimal(str(item.get('unit_price') if item.get('unit_price') is not None else '0'))
             cpu = (qpu * uprice).quantize(Decimal('0.0001'))
-            tot_c = (cpu * qty).quantize(Decimal('0.01'))
+            tot_c = (cpu * cost_multiplier).quantize(Decimal('0.01'))
             rm_id = item.get('raw_material') or item.get('raw_material_id')
             rm_obj = RawMaterial.objects.filter(id=rm_id).first() if rm_id else None
             ProductionBatchComponentCost.objects.create(
@@ -143,16 +164,24 @@ def apply_custom_batch_pricing_atomic(batch, data, actor=None, is_initial=False)
                 remarks=str(item.get('remarks') or '').strip(),
             )
             unit_comp_sum += cpu
-        batch.unit_production_cost = unit_comp_sum.quantize(Decimal('0.01'))
+        batch.unit_production_cost = (unit_comp_sum / Decimal(upb)).quantize(Decimal('0.01')) if batch.costing_unit == 'PETI' else unit_comp_sum.quantize(Decimal('0.01'))
+        if batch.costing_unit == 'PETI':
+            batch.cost_per_peti = unit_comp_sum.quantize(Decimal('0.01'))
     else:
         existing_comps = list(batch.component_costs.all())
         if existing_comps:
-            batch.unit_production_cost = sum(
+            comp_sum = sum(
                 (Decimal(str(c.cost_per_unit)) for c in existing_comps),
                 Decimal('0.0000'),
-            ).quantize(Decimal('0.01'))
+            )
+            if batch.costing_unit == 'PETI':
+                batch.cost_per_peti = comp_sum.quantize(Decimal('0.01'))
+                batch.unit_production_cost = (comp_sum / Decimal(upb)).quantize(Decimal('0.01'))
+            else:
+                batch.unit_production_cost = comp_sum.quantize(Decimal('0.01'))
+                batch.cost_per_peti = (comp_sum * Decimal(upb)).quantize(Decimal('0.01'))
 
-    base_unit_cost = Decimal(str(batch.unit_production_cost or '0.00'))
+    base_unit_cost = Decimal(str(batch.cost_per_peti if batch.costing_unit == 'PETI' else (batch.unit_production_cost or '0.00')))
 
     if 'additional_charges' in data and data.get('additional_charges') is not None:
         batch.additional_charges = Decimal(str(data.get('additional_charges') or '0.00')).quantize(Decimal('0.01'))
@@ -167,10 +196,13 @@ def apply_custom_batch_pricing_atomic(batch, data, actor=None, is_initial=False)
     if 'margin_value' in data and data.get('margin_value') is not None:
         batch.margin_value = Decimal(str(data.get('margin_value') or '0.00')).quantize(Decimal('0.01'))
 
-    batch_charge_per_unit = (Decimal(str(batch.additional_charges or '0.00')) / qty) if qty > Decimal('0') else Decimal('0.00')
+    denom_qty = peti_qty if batch.costing_unit == 'PETI' else qty
+    batch_charge_per_unit = (Decimal(str(batch.additional_charges or '0.00')) / denom_qty) if denom_qty > Decimal('0') else Decimal('0.00')
     effective_unit_cost = base_unit_cost + Decimal(str(batch.per_unit_additional_charges or '0.00')) + batch_charge_per_unit
 
-    if data.get('selling_price_per_unit') not in (None, '') and bool(data.get('override_selling_price', False)):
+    if data.get('selling_price_per_peti') not in (None, '') and bool(data.get('override_selling_price', False)):
+        selling_per_unit = Decimal(str(data.get('selling_price_per_peti'))).quantize(Decimal('0.01'))
+    elif data.get('selling_price_per_unit') not in (None, '') and bool(data.get('override_selling_price', False)):
         selling_per_unit = Decimal(str(data.get('selling_price_per_unit'))).quantize(Decimal('0.01'))
     else:
         mv = Decimal(str(batch.margin_value or '0.00'))
@@ -181,19 +213,59 @@ def apply_custom_batch_pricing_atomic(batch, data, actor=None, is_initial=False)
         else:
             selling_per_unit = effective_unit_cost.quantize(Decimal('0.01'))
 
-    batch.selling_price_per_unit = selling_per_unit
-    batch.total_order_amount = (selling_per_unit * qty).quantize(Decimal('0.01'))
+    if batch.costing_unit == 'PETI':
+        batch.selling_price_per_peti = selling_per_unit
+        batch.selling_price_per_unit = (selling_per_unit / Decimal(upb)).quantize(Decimal('0.01'))
+        batch.total_order_amount = (selling_per_unit * peti_qty).quantize(Decimal('0.01'))
+        if peti_count > 0:
+            batch.peti_produced = peti_count
+            if is_initial or batch.peti_remaining == 0 and batch.peti_dispatched == 0:
+                batch.peti_remaining = peti_count
+    else:
+        batch.selling_price_per_unit = selling_per_unit
+        batch.selling_price_per_peti = (selling_per_unit * Decimal(upb)).quantize(Decimal('0.01'))
+        batch.total_order_amount = (selling_per_unit * qty).quantize(Decimal('0.01'))
 
     if 'discount_amount' in data and data.get('discount_amount') is not None:
         batch.discount_amount = Decimal(str(data.get('discount_amount') or '0.00')).quantize(Decimal('0.01'))
 
     for str_field in [
-        'client_name', 'client_contact', 'bottle_specification', 'cap_specification',
-        'label_requirement', 'printing_requirement', 'packaging_requirement',
-        'branding_requirement', 'special_instructions', 'custom_workflow_status',
+        'client_name', 'client_contact', 'client_email', 'package_name',
+        'bottle_type', 'bottle_size', 'bottle_specification', 'cap_specification',
+        'label_requirement', 'printing_requirement', 'packaging_type',
+        'carton_type', 'packaging_requirement', 'branding_requirement',
+        'special_instructions', 'custom_workflow_status',
     ]:
         if str_field in data and data.get(str_field) is not None:
             setattr(batch, str_field, str(data.get(str_field)).strip())
+
+    if data.get('units_per_box') not in (None, ''):
+        try:
+            batch.units_per_box = max(1, int(data.get('units_per_box')))
+        except (TypeError, ValueError):
+            pass
+    if data.get('total_boxes') not in (None, ''):
+        try:
+            batch.total_boxes = max(0, int(data.get('total_boxes')))
+        except (TypeError, ValueError):
+            pass
+    if data.get('required_delivery_date') not in (None, ''):
+        from django.utils.dateparse import parse_date
+        rdd = parse_date(str(data.get('required_delivery_date')).strip().split('T')[0])
+        if rdd:
+            batch.required_delivery_date = rdd
+    if data.get('linked_customer') or data.get('linked_customer_id'):
+        from django.contrib.auth.models import User
+        cid = data.get('linked_customer') or data.get('linked_customer_id')
+        cust_obj = User.objects.filter(id=cid).first()
+        if cust_obj:
+            batch.linked_customer = cust_obj
+    if data.get('linked_quotation') or data.get('linked_quotation_id'):
+        from chat.models import Quotation
+        qid = data.get('linked_quotation') or data.get('linked_quotation_id')
+        q_obj = Quotation.objects.filter(id=qid).first()
+        if q_obj:
+            batch.linked_quotation = q_obj
 
     taxable_amount = max(Decimal('0.00'), batch.total_order_amount - Decimal(str(batch.discount_amount or '0.00')))
 
@@ -494,13 +566,23 @@ def record_batch_collection_atomic(
             f"Cannot collect {qty} units. Only {batch.quantity_remaining_company} units remaining in company stock."
         )
 
-    # 1. Update batch counters
+    # 1. Update batch counters (supports both Peti and Bottle units)
+    upb = max(1, int(getattr(batch, 'units_per_box', 24) or 24))
+    peti_delta = qty // upb if (qty >= upb and upb > 0) else 0
     if hasattr(batch, 'quantity_dispatched'):
         batch.quantity_dispatched += qty
     batch.quantity_remaining_company -= qty
+    if peti_delta > 0 and hasattr(batch, 'peti_dispatched'):
+        batch.peti_dispatched = (batch.peti_dispatched or 0) + peti_delta
+        batch.peti_remaining = max(0, (batch.peti_remaining or 0) - peti_delta)
     if batch.quantity_remaining_company == 0:
         batch.status = 'DEPLETED'
     batch.save()
+
+    # Decrement Product master available stock on dispatch/collection
+    if batch.product:
+        batch.product.stock = max(0, (batch.product.stock or 0) - qty)
+        batch.product.save(update_fields=['stock', 'updated_at'])
 
     # 2. Update linked order if present
     order = batch.linked_order
@@ -510,6 +592,10 @@ def record_batch_collection_atomic(
             order.total_delivered_units += qty
         if hasattr(order, 'total_pending_stock_units'):
             order.total_pending_stock_units = max(0, getattr(order, 'total_produced_units', 0) - getattr(order, 'total_delivered_units', 0))
+        if peti_delta > 0:
+            order.custom_peti_fulfilled = (order.custom_peti_fulfilled or 0) + peti_delta
+            if order.custom_peti_quantity:
+                order.custom_peti_remaining = max(0, order.custom_peti_quantity - order.custom_peti_fulfilled)
         
         # Explicit delivery status chosen by Admin, else auto-determine based on quantities
         if delivery_status and delivery_status in dict(Order.STATUS_CHOICES).keys():
@@ -656,17 +742,27 @@ def adjust_production_batch_atomic(batch_id, adjustment_type, quantity, reason, 
     else:
         batch.adjustment_reason = now_notes
 
-    if adj_clean == 'DAMAGE':
+    upb = max(1, int(getattr(batch, 'units_per_box', 24) or 24))
+    peti_delta = qty // upb if (qty >= upb and upb > 0) else 0
+
+    if adj_clean in ['DAMAGE', 'WASTAGE', 'SUBTRACT']:
         if qty > batch.quantity_remaining_company:
-            raise ValidationError(f"Cannot log {qty} damaged units. Only {batch.quantity_remaining_company} units remaining in company stock.")
+            raise ValidationError(f"Cannot deduct {qty} units. Only {batch.quantity_remaining_company} units remaining in company stock.")
         batch.quantity_damaged += qty
         batch.quantity_remaining_company -= qty
+        if peti_delta > 0:
+            batch.peti_damaged = (batch.peti_damaged or 0) + peti_delta
+            batch.peti_remaining = max(0, (batch.peti_remaining or 0) - peti_delta)
         if batch.quantity_remaining_company == 0:
             batch.status = 'DEPLETED'
         batch.save()
 
+        if batch.product:
+            batch.product.stock = max(0, (batch.product.stock or 0) - qty)
+            batch.product.save(update_fields=['stock'])
+
         InventoryTransactionLedger.objects.create(
-            transaction_type='DAMAGE',
+            transaction_type='DAMAGE' if adj_clean == 'DAMAGE' else 'ADJUSTMENT',
             material_type='FINISHED_GOODS',
             location_type='COMPANY_WAREHOUSE',
             product=batch.product,
@@ -674,16 +770,24 @@ def adjust_production_batch_atomic(batch_id, adjustment_type, quantity, reason, 
             quantity=-Decimal(qty),
             balance_after=Decimal(batch.quantity_remaining_company),
             unit_cost_or_price=batch.unit_production_cost,
-            reference_type='BATCH_DAMAGE_ADJUSTMENT',
+            reference_type='BATCH_WASTAGE_DEDUCTION' if adj_clean in ['WASTAGE', 'SUBTRACT'] else 'BATCH_DAMAGE_ADJUSTMENT',
             reference_id=batch.batch_number,
             actor=actor,
             notes=now_notes
         )
     elif adj_clean == 'RETURN':
         batch.quantity_returned += qty
-        batch.quantity_remaining_company += qty
-        if batch.status == 'DEPLETED' and batch.quantity_remaining_company > 0:
-            batch.status = 'ACTIVE'
+        # Returned stock requires QC approval before returning to sellable stock
+        qc_approved = bool(getattr(actor, 'is_superuser', False) and '[QC_APPROVED]' in str(reason).upper())
+        if qc_approved:
+            batch.quantity_remaining_company += qty
+            if peti_delta > 0:
+                batch.peti_remaining = (batch.peti_remaining or 0) + peti_delta
+            if batch.status == 'DEPLETED' and batch.quantity_remaining_company > 0:
+                batch.status = 'ACTIVE'
+            if batch.product:
+                batch.product.stock = (batch.product.stock or 0) + qty
+                batch.product.save(update_fields=['stock'])
         batch.save()
 
         InventoryTransactionLedger.objects.create(
@@ -692,10 +796,10 @@ def adjust_production_batch_atomic(batch_id, adjustment_type, quantity, reason, 
             location_type='COMPANY_WAREHOUSE',
             product=batch.product,
             production_batch=batch,
-            quantity=Decimal(qty),
+            quantity=Decimal(qty) if qc_approved else Decimal('0'),
             balance_after=Decimal(batch.quantity_remaining_company),
             unit_cost_or_price=batch.unit_production_cost,
-            reference_type='BATCH_RETURN_RESTOCK',
+            reference_type='BATCH_RETURN_QC_APPROVED' if qc_approved else 'BATCH_RETURN_PENDING_QC',
             reference_id=batch.batch_number,
             actor=actor,
             notes=now_notes
@@ -705,9 +809,16 @@ def adjust_production_batch_atomic(batch_id, adjustment_type, quantity, reason, 
             raise ValidationError(f"Cannot dispose {qty} units. Only {batch.quantity_remaining_company} units remaining in stock.")
         batch.quantity_expired += qty
         batch.quantity_remaining_company -= qty
+        if peti_delta > 0:
+            batch.peti_expired = (batch.peti_expired or 0) + peti_delta
+            batch.peti_remaining = max(0, (batch.peti_remaining or 0) - peti_delta)
         if batch.quantity_remaining_company == 0:
             batch.status = 'EXPIRED'
         batch.save()
+
+        if batch.product:
+            batch.product.stock = max(0, (batch.product.stock or 0) - qty)
+            batch.product.save(update_fields=['stock'])
 
         InventoryTransactionLedger.objects.create(
             transaction_type='EXPIRY',
@@ -723,14 +834,17 @@ def adjust_production_batch_atomic(batch_id, adjustment_type, quantity, reason, 
             actor=actor,
             notes=now_notes
         )
-    elif adj_clean in ['ADJUSTMENT', 'AUDIT_ADJUSTMENT']:
-        # Stock balance adjustment
-        batch.quantity_remaining_company = max(0, qty)
-        if batch.quantity_remaining_company == 0:
-            batch.status = 'DEPLETED'
-        elif batch.status == 'DEPLETED' and batch.quantity_remaining_company > 0:
+    elif adj_clean == 'ADD':
+        batch.quantity_remaining_company += qty
+        if peti_delta > 0:
+            batch.peti_remaining = (batch.peti_remaining or 0) + peti_delta
+        if batch.status == 'DEPLETED' and batch.quantity_remaining_company > 0:
             batch.status = 'ACTIVE'
         batch.save()
+
+        if batch.product:
+            batch.product.stock = (batch.product.stock or 0) + qty
+            batch.product.save(update_fields=['stock'])
 
         InventoryTransactionLedger.objects.create(
             transaction_type='ADJUSTMENT',
@@ -741,13 +855,44 @@ def adjust_production_batch_atomic(batch_id, adjustment_type, quantity, reason, 
             quantity=Decimal(qty),
             balance_after=Decimal(batch.quantity_remaining_company),
             unit_cost_or_price=batch.unit_production_cost,
+            reference_type='BATCH_STOCK_ADDITION',
+            reference_id=batch.batch_number,
+            actor=actor,
+            notes=now_notes
+        )
+    elif adj_clean in ['ADJUSTMENT', 'AUDIT_ADJUSTMENT']:
+        old_rem = batch.quantity_remaining_company
+        new_rem = max(0, qty)
+        delta_qty = new_rem - old_rem
+        batch.quantity_remaining_company = new_rem
+        if upb > 0:
+            batch.peti_remaining = new_rem // upb
+        if batch.quantity_remaining_company == 0:
+            batch.status = 'DEPLETED'
+        elif batch.status == 'DEPLETED' and batch.quantity_remaining_company > 0:
+            batch.status = 'ACTIVE'
+        batch.save()
+
+        if batch.product and delta_qty != 0:
+            batch.product.stock = max(0, (batch.product.stock or 0) + delta_qty)
+            batch.product.save(update_fields=['stock'])
+
+        InventoryTransactionLedger.objects.create(
+            transaction_type='ADJUSTMENT',
+            material_type='FINISHED_GOODS',
+            location_type='COMPANY_WAREHOUSE',
+            product=batch.product,
+            production_batch=batch,
+            quantity=Decimal(delta_qty),
+            balance_after=Decimal(batch.quantity_remaining_company),
+            unit_cost_or_price=batch.unit_production_cost,
             reference_type='BATCH_STOCK_CORRECTION',
             reference_id=batch.batch_number,
             actor=actor,
             notes=now_notes
         )
     else:
-        raise ValidationError(f"Unsupported adjustment type: {adj_clean}. Must be DAMAGE, RETURN, EXPIRY, or AUDIT_ADJUSTMENT.")
+        raise ValidationError(f"Unsupported adjustment type: {adj_clean}. Must be WASTAGE, DAMAGE, RETURN, EXPIRY, ADD, or AUDIT_ADJUSTMENT.")
 
     return batch
 
@@ -2499,6 +2644,74 @@ def update_dealer_stock_request_status_atomic(stock_request, new_status, actor=N
         reason=reason or '',
     )
     return stock_req
+
+
+def evaluate_and_dispatch_batch_expiry_alerts():
+    """
+    Scans ALL ProductionBatch records with remaining stock and an expiry_date.
+    Dispatches de-duplicated daily AdminNotification alerts for batches expiring within
+    30, 15, 10, 7 days or already expired.
+    """
+    from django.utils import timezone
+    from accounts.models import AdminNotification
+
+    today = timezone.now().date()
+    qs = ProductionBatch.objects.filter(
+        quantity_remaining_company__gt=0,
+        expiry_date__isnull=False,
+    ).select_related('product').order_by('expiry_date')
+
+    dispatched = []
+    for batch in qs:
+        days_left = (batch.expiry_date - today).days
+        if days_left > 30:
+            continue
+
+        upb = max(1, int(batch.units_per_box or 24))
+        peti_rem = batch.peti_remaining if batch.peti_remaining else (batch.quantity_remaining_company // upb)
+        stock_label = f"{peti_rem} Peti" if peti_rem > 0 else f"{batch.quantity_remaining_company} units"
+
+        if days_left < 0:
+            title = f"Expired Stock Alert: {batch.batch_number}"
+            msg = f"Batch {batch.batch_number} has {stock_label} remaining and EXPIRED {abs(days_left)} day(s) ago ({batch.expiry_date}). Please arrange authorized write-off or clearance."
+        else:
+            title = f"Near Expiry Alert ({days_left}d left): {batch.batch_number}"
+            msg = f"Batch {batch.batch_number} has {stock_label} remaining and is approaching its expiry date ({batch.expiry_date}). Please arrange stock clearance."
+
+        already_sent = AdminNotification.objects.filter(
+            notification_type='expiry_alert',
+            reference_id=batch.id,
+            created_at__date=today,
+        ).exists()
+        if not already_sent:
+            AdminNotification.objects.create(
+                title=title,
+                message=msg,
+                notification_type='expiry_alert',
+                reference_id=batch.id,
+            )
+            try:
+                from accounts.fcm_services import enqueue_notification
+                enqueue_notification(
+                    role_target='admin',
+                    title=title,
+                    body=msg,
+                    data={'screen': 'near_expiry_stock', 'batch_id': batch.id, 'batch_number': batch.batch_number},
+                    notification_type='expiry_alert',
+                    reference_id=batch.id,
+                    idempotency_key=f"batch_expiry_{batch.id}_{today}",
+                )
+            except Exception:
+                pass
+            dispatched.append({
+                'batch_id': batch.id,
+                'batch_number': batch.batch_number,
+                'days_left': days_left,
+                'peti_remaining': peti_rem,
+                'message': msg,
+            })
+
+    return dispatched
 
 
 

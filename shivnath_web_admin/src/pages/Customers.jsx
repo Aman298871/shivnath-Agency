@@ -26,6 +26,7 @@ export default function Customers() {
   const [isLoading, setIsLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [segmentFilter, setSegmentFilter] = useState('all');
 
   const [selectedDetail, setSelectedDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -36,6 +37,7 @@ export default function Customers() {
       setIsLoading(true);
       const params = { page_size: 100 };
       if (statusFilter !== 'ALL') params.status = statusFilter.toLowerCase();
+      if (segmentFilter && segmentFilter !== 'all') params.segment = segmentFilter;
       const res = await apiClient.get('/api/auth/admin/customers/', { params });
       const results = res.data?.results || res.data?.customers || (Array.isArray(res.data) ? res.data : []);
       setCustomers(results);
@@ -54,7 +56,7 @@ export default function Customers() {
     } finally {
       setIsLoading(false);
     }
-  }, [statusFilter]);
+  }, [statusFilter, segmentFilter]);
 
   useEffect(() => {
     fetchCustomers();
@@ -135,7 +137,7 @@ export default function Customers() {
             className="w-full rounded-lg border border-slate-200 pl-9 pr-3 py-2 text-xs focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500"
           />
         </div>
-        <div className="flex gap-1.5">
+        <div className="flex flex-wrap gap-1.5">
           {['ALL', 'ACTIVE', 'INACTIVE'].map((st) => (
             <button
               key={st}
@@ -148,6 +150,33 @@ export default function Customers() {
             </button>
           ))}
         </div>
+      </div>
+
+      {/* CRM Segmentation Chips */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {[
+          { id: 'all', label: 'All Segments' },
+          { id: 'new', label: 'New Customers' },
+          { id: 'regular', label: 'Regular (3+ Orders)' },
+          { id: 'active', label: 'Active (45d)' },
+          { id: 'inactive', label: 'Inactive' },
+          { id: 'high_value', label: 'High Value (₹10k+)' },
+          { id: 'outstanding', label: 'Outstanding Due' },
+          { id: 'due_refill', label: 'Due for Refill (10d)' },
+          { id: 'not_reordered', label: 'Not Reordered' },
+        ].map((seg) => (
+          <button
+            key={seg.id}
+            onClick={() => setSegmentFilter(seg.id)}
+            className={`rounded-full px-3 py-1 text-[11px] font-semibold cursor-pointer border transition ${
+              segmentFilter === seg.id
+                ? 'bg-indigo-600 text-white border-indigo-600'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            {seg.label}
+          </button>
+        ))}
       </div>
 
       {/* Customer Directory Table */}

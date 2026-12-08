@@ -137,6 +137,7 @@ class _AdminFssaiReviewScreenState extends State<AdminFssaiReviewScreen> {
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   value: selectedAction,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Admin Action',
                     border: OutlineInputBorder(),

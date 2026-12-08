@@ -6354,3 +6354,227 @@ class AdminZoneAreaManagementView(APIView):
         }, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
 
+class RefillReminderListUpdateAPIView(APIView):
+    """
+    GET /api/accounts/refill-reminders/
+    PATCH /api/accounts/refill-reminders/
+    POST /api/accounts/refill-reminders/ (runs 10-day refill alert sweep)
+    """
+    permission_classes = [IsAuthenticated]
+
+    def _is_admin(self, user):
+        return bool(
+            user.is_staff
+            or user.is_superuser
+            or getattr(getattr(user, 'profile', None), 'role', '') in ('admin', 'staff', 'plant_manager')
+        )
+
+    def get(self, request):
+        if not self._is_admin(request.user):
+            return Response({'success': False, 'error': 'Admin permission required.'}, status=status.HTTP_403_FORBIDDEN)
+
+        from datetime import timedelta
+        from django.utils import timezone
+        from .models import CustomerStockCycle
+
+        today = timezone.now().date()
+        days_param = request.query_params.get('days', '10')
+        try:
+            max_days = int(days_param)
+        except (TypeError, ValueError):
+            max_days = 10
+
+        status_filter = (request.query_params.get('status') or 'all').strip().upper()
+        search_q = (request.query_params.get('search') or '').strip().lower()
+
+        qs = CustomerStockCycle.objects.filter(
+            service_status='active',
+            expected_end_date__gte=today,
+            expected_end_date__lte=today + timedelta(days=max_days),
+        ).select_related('customer', 'customer__profile', 'serving_franchise', 'zone', 'refill_order').order_by('expected_end_date')
+
+        counts = {
+            'total_due_10d': 0,
+            'pending': 0,
+            'reminder_sent': 0,
+            'followed_up': 0,
+            'renewed': 0,
+        }
+        reminders = []
+        for c in qs:
+            days_left = (c.expected_end_date - today).days
+            f_status = c.refill_followup_status or 'PENDING'
+            counts['total_due_10d'] += 1
+            if f_status == 'PENDING':
+                counts['pending'] += 1
+            elif f_status == 'REMINDER_SENT':
+                counts['reminder_sent'] += 1
+            elif f_status == 'FOLLOWED_UP':
+                counts['followed_up'] += 1
+            elif f_status == 'RENEWED':
+                counts['renewed'] += 1
+
+            if status_filter != 'ALL' and f_status != status_filter:
+                continue
+
+            cust_name = (c.customer.get_full_name() or c.customer.username) if c.customer else 'Customer'
+            cust_phone = getattr(getattr(c.customer, 'profile', None), 'phone', '') if c.customer else ''
+            cust_email = c.customer.email if c.customer else ''
+            if search_q and (
+                search_q not in cust_name.lower()
+                and search_q not in (cust_phone or '').lower()
+                and search_q not in (c.product_name or '').lower()
+            ):
+                continue
+
+            reminders.append({
+                'id': c.id,
+                'cycle_id': c.id,
+                'customer_id': c.customer_id,
+                'customer_name': cust_name,
+                'customer_phone': cust_phone,
+                'customer_email': cust_email,
+                'product_name': c.product_name,
+                'quantity': c.quantity,
+                'last_purchase_date': c.created_at.date().isoformat() if c.created_at else '',
+                'expected_end_date': c.expected_end_date.isoformat() if c.expected_end_date else '',
+                'days_remaining': days_left,
+                'refill_followup_status': f_status,
+                'refill_followup_notes': c.refill_followup_notes or '',
+                'reminder_10d_sent_at': c.reminder_10d_sent_at.isoformat() if c.reminder_10d_sent_at else None,
+                'refill_order_id': c.refill_order_id,
+                'refill_order_code': c.refill_order.order_code if c.refill_order else None,
+                'serving_franchise_name': c.serving_franchise.business_name if c.serving_franchise else 'Direct Company',
+                'zone_name': c.zone.name if c.zone else '',
+            })
+
+        return Response({
+            'success': True,
+            'counts': counts,
+            'reminders': reminders,
+        })
+
+    def patch(self, request):
+        if not self._is_admin(request.user):
+            return Response({'success': False, 'error': 'Admin permission required.'}, status=status.HTTP_403_FORBIDDEN)
+
+        from .models import CustomerStockCycle
+
+        cycle_id = request.data.get('cycle_id') or request.data.get('id')
+        try:
+            cycle = CustomerStockCycle.objects.get(pk=cycle_id)
+        except CustomerStockCycle.DoesNotExist:
+            return Response({'success': False, 'error': 'Refill cycle not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        new_status = request.data.get('refill_followup_status')
+        if new_status:
+            valid = [c[0] for c in CustomerStockCycle.REFILL_FOLLOWUP_CHOICES]
+            if new_status not in valid:
+                return Response({'success': False, 'error': f'Invalid status. Must be one of {valid}.'}, status=status.HTTP_400_BAD_REQUEST)
+            cycle.refill_followup_status = new_status
+        if 'refill_followup_notes' in request.data:
+            cycle.refill_followup_notes = str(request.data.get('refill_followup_notes') or '')
+        cycle.save(update_fields=['refill_followup_status', 'refill_followup_notes', 'updated_at'])
+
+        return Response({
+            'success': True,
+            'message': 'Refill follow-up updated.',
+            'cycle_id': cycle.id,
+            'refill_followup_status': cycle.refill_followup_status,
+            'refill_followup_notes': cycle.refill_followup_notes,
+        })
+
+    def post(self, request):
+        if not self._is_admin(request.user):
+            return Response({'success': False, 'error': 'Admin permission required.'}, status=status.HTTP_403_FORBIDDEN)
+
+        from .services import trigger_daily_low_stock_alerts
+        dispatched = trigger_daily_low_stock_alerts()
+        return Response({
+            'success': True,
+            'dispatched_count': len(dispatched),
+            'dispatched': dispatched,
+        })
+
+
+class RefillReminderCreateOrderAPIView(APIView):
+    """
+    POST /api/accounts/refill-reminders/<int:cycle_id>/create-order/
+    1-click Refill Order creation from a 10-day refill reminder cycle.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, cycle_id):
+        if not (
+            request.user.is_staff
+            or request.user.is_superuser
+            or getattr(getattr(request.user, 'profile', None), 'role', '') in ('admin', 'staff', 'plant_manager')
+        ):
+            return Response({'success': False, 'error': 'Admin permission required.'}, status=status.HTTP_403_FORBIDDEN)
+
+        from decimal import Decimal
+        from django.db import transaction
+        from .models import CustomerStockCycle
+        from orders.models import Order, OrderItem
+        from products.models import Product
+
+        with transaction.atomic():
+            try:
+                cycle = CustomerStockCycle.objects.select_for_update().select_related('customer', 'customer__profile', 'serving_franchise', 'zone', 'refill_order').get(pk=cycle_id)
+            except CustomerStockCycle.DoesNotExist:
+                return Response({'success': False, 'error': 'Refill cycle not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+            if cycle.refill_order_id:
+                return Response({
+                    'success': True,
+                    'already_created': True,
+                    'order_id': cycle.refill_order.id,
+                    'order_code': cycle.refill_order.order_code,
+                    'message': f'Refill order {cycle.refill_order.order_code} already exists for this cycle.',
+                })
+
+            qty = int(request.data.get('quantity') or cycle.quantity or 1)
+            prod = Product.objects.filter(name__icontains=cycle.product_name).first() if cycle.product_name else Product.objects.filter(status='Active').first()
+            unit_price = Decimal(str(prod.price if prod else 0))
+            amount = (unit_price * qty).quantize(Decimal('0.01'))
+
+            cust_name = (cycle.customer.get_full_name() or cycle.customer.username) if cycle.customer else 'Customer'
+            city = (cycle.zone.district if cycle.zone and cycle.zone.district else (cycle.serving_franchise.city if cycle.serving_franchise and cycle.serving_franchise.city else 'Raipur'))[:100]
+
+            order = Order.objects.create(
+                created_by=cycle.customer,
+                serving_franchise=cycle.serving_franchise,
+                franchise_name=(cycle.serving_franchise.business_name if cycle.serving_franchise else cust_name)[:255],
+                city=city,
+                items_count=qty,
+                amount=amount,
+                tax_amount=Decimal('0.00'),
+                grand_total=amount,
+                status='order_placement',
+                payment_status='pending',
+                order_source='FRANCHISE' if cycle.serving_franchise else 'DIRECT_COMPANY',
+            )
+            if prod:
+                OrderItem.objects.create(
+                    order=order,
+                    product=prod,
+                    product_name=prod.name,
+                    quantity=qty,
+                    unit_price=unit_price,
+                    total_price=amount,
+                )
+
+            cycle.refill_order = order
+            cycle.refill_followup_status = 'RENEWED'
+            cycle.save(update_fields=['refill_order', 'refill_followup_status', 'updated_at'])
+
+            return Response({
+                'success': True,
+                'order_id': order.id,
+                'order_code': order.order_code,
+                'cycle_id': cycle.id,
+                'message': f'Refill order {order.order_code} created for {cust_name}.',
+            }, status=status.HTTP_201_CREATED)
+
+
+

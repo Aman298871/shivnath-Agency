@@ -76,6 +76,9 @@ def trigger_daily_low_stock_alerts(target_date=None):
     dispatched_summary = []
 
     for cycle in active_cycles:
+        if cycle.refill_followup_status in ('RENEWED', 'CANCELLED') or cycle.refill_order_id is not None:
+            continue
+
         days_remaining = (cycle.expected_end_date - today).days
 
         # Rule 5: days_remaining <= 0 -> Expired
@@ -84,8 +87,8 @@ def trigger_daily_low_stock_alerts(target_date=None):
             cycle.save(update_fields=['service_status', 'updated_at'])
             continue
 
-        # Rule 4 & 5: Only trigger when 1 <= days_remaining <= 7
-        if 1 <= days_remaining <= 7:
+        # Rule 4 & 5: Trigger 10-day refill reminder when 1 <= days_remaining <= 10
+        if 1 <= days_remaining <= 10:
             cust = cycle.customer
             cust_name = cust.get_full_name() or cust.username
             cust_phone = getattr(getattr(cust, 'profile', None), 'phone', '')
@@ -253,6 +256,14 @@ def trigger_daily_low_stock_alerts(target_date=None):
                     )
 
             if any_dispatched:
+                update_fields = ['updated_at']
+                if not cycle.reminder_10d_sent_at:
+                    cycle.reminder_10d_sent_at = timezone.now()
+                    update_fields.append('reminder_10d_sent_at')
+                if cycle.refill_followup_status == 'PENDING':
+                    cycle.refill_followup_status = 'REMINDER_SENT'
+                    update_fields.append('refill_followup_status')
+                cycle.save(update_fields=update_fields)
                 dispatched_summary.append({
                     'cycle_id': cycle.id,
                     'customer': cust_name,

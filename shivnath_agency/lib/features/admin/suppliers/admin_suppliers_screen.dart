@@ -13,6 +13,8 @@ class _AdminSuppliersScreenState extends State<AdminSuppliersScreen> {
   final SupplierService _supplierService = SupplierService();
 
   List<Map<String, dynamic>> _suppliers = [];
+  int _purchaseOrdersCount = 0;
+  double _pendingPaymentTotal = 0.0;
 
   bool loading = true;
   @override
@@ -26,10 +28,18 @@ class _AdminSuppliersScreenState extends State<AdminSuppliersScreen> {
       loading = true;
     });
 
-    final result = await _supplierService.getSuppliers(
-      search: _search,
-      status: _status,
-    );
+    final results = await Future.wait([
+      _supplierService.getSuppliers(search: _search, status: _status),
+      _supplierService.getStats(),
+    ]);
+    final result = results[0];
+    final statsResult = results[1];
+
+    if (statsResult["success"] == true && statsResult["data"]?["stats"] is Map) {
+      final st = Map<String, dynamic>.from(statsResult["data"]["stats"]);
+      _purchaseOrdersCount = (st["purchase_orders_count"] as num?)?.toInt() ?? 0;
+      _pendingPaymentTotal = (st["pending_payment_total"] as num?)?.toDouble() ?? 0.0;
+    }
 
     if (result["success"] == true) {
       final data = result["data"]["suppliers"] as List;
@@ -154,8 +164,8 @@ class _AdminSuppliersScreenState extends State<AdminSuppliersScreen> {
         Icons.local_shipping_outlined,
       ],
       ['Active Suppliers', '$_active', Icons.verified_outlined],
-      ['Purchase Orders', '0', Icons.receipt_long_outlined],
-      ['Pending Payment', '', Icons.account_balance_wallet_outlined],
+      ['Purchase Orders', '$_purchaseOrdersCount', Icons.receipt_long_outlined],
+      ['Pending Payment', '₹${_pendingPaymentTotal.toStringAsFixed(0)}', Icons.account_balance_wallet_outlined],
     ];
 
     if (!desktop) {

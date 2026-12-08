@@ -820,6 +820,28 @@ class CustomerStockCycle(models.Model):
         related_name='+'
     )
     hold_reason = models.TextField(blank=True, default='')
+    REFILL_FOLLOWUP_CHOICES = [
+        ('PENDING', 'Follow-up Pending'),
+        ('REMINDER_SENT', '10-Day Reminder Sent'),
+        ('CONTACTED', 'Customer Contacted'),
+        ('REFILL_ORDER_CREATED', 'Refill Order Created'),
+        ('COMPLETED', 'Refill Completed'),
+        ('NOT_INTERESTED', 'Not Interested'),
+    ]
+    refill_followup_status = models.CharField(
+        max_length=30,
+        choices=REFILL_FOLLOWUP_CHOICES,
+        default='PENDING',
+    )
+    refill_followup_notes = models.TextField(blank=True, default='')
+    reminder_10d_sent_at = models.DateTimeField(null=True, blank=True)
+    refill_order = models.ForeignKey(
+        'orders.Order',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='refill_source_cycles',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

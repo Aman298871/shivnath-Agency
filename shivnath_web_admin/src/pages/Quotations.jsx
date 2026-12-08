@@ -318,7 +318,28 @@ export default function Quotations() {
     .filter((q) => {
       if (!search) return true;
       const term = search.toLowerCase();
-      return (
+      const handleDownloadQuotationPdf = async (qId, official = false) => {
+    try {
+      const url = official ? `/api/chat/quotations/${qId}/pdf/?official=1&download=1` : `/api/chat/quotations/${qId}/pdf/`;
+      const res = await apiClient.get(url, { responseType: 'blob' });
+      const blobUrl = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to download quotation PDF.');
+    }
+  };
+
+  const handleConvertToOrder = async (q) => {
+    try {
+      const res = await apiClient.post(`/api/chat/quotations/${q.id}/convert-to-order/`);
+      alert(res.data?.message || `Converted to Order ${res.data?.order_code || ''}`);
+      fetchQuotations();
+    } catch (err) {
+      alert(err.response?.data?.error || err.message || 'Failed to convert quotation to order.');
+    }
+  };
+
+  return (
         q.title?.toLowerCase().includes(term) ||
         q.customer_name?.toLowerCase().includes(term) ||
         q.franchise_name?.toLowerCase().includes(term) ||
@@ -339,6 +360,27 @@ export default function Quotations() {
       }
       return new Date(b.created_at || 0) - new Date(a.created_at || 0);
     });
+
+  const handleDownloadQuotationPdf = async (qId, official = false) => {
+    try {
+      const url = official ? `/api/chat/quotations/${qId}/pdf/?official=1&download=1` : `/api/chat/quotations/${qId}/pdf/`;
+      const res = await apiClient.get(url, { responseType: 'blob' });
+      const blobUrl = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to download quotation PDF.');
+    }
+  };
+
+  const handleConvertToOrder = async (q) => {
+    try {
+      const res = await apiClient.post(`/api/chat/quotations/${q.id}/convert-to-order/`);
+      alert(res.data?.message || `Converted to Order ${res.data?.order_code || ''}`);
+      fetchQuotations();
+    } catch (err) {
+      alert(err.response?.data?.error || err.message || 'Failed to convert quotation to order.');
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -417,7 +459,28 @@ export default function Quotations() {
                   const total = parseFloat(q.total_price ?? q.total_amount ?? q.final_amount ?? 0);
                   const hasPdf = Boolean(q.pdf_file);
 
-                  return (
+                  const handleDownloadQuotationPdf = async (qId, official = false) => {
+    try {
+      const url = official ? `/api/chat/quotations/${qId}/pdf/?official=1&download=1` : `/api/chat/quotations/${qId}/pdf/`;
+      const res = await apiClient.get(url, { responseType: 'blob' });
+      const blobUrl = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to download quotation PDF.');
+    }
+  };
+
+  const handleConvertToOrder = async (q) => {
+    try {
+      const res = await apiClient.post(`/api/chat/quotations/${q.id}/convert-to-order/`);
+      alert(res.data?.message || `Converted to Order ${res.data?.order_code || ''}`);
+      fetchQuotations();
+    } catch (err) {
+      alert(err.response?.data?.error || err.message || 'Failed to convert quotation to order.');
+    }
+  };
+
+  return (
                     <tr key={q.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="py-3.5 font-bold text-sky-600">{q.quotation_number || `#${q.id}`}</td>
                       <td className="py-3.5 font-bold text-slate-900 max-w-[170px] truncate" title={q.franchise_name || 'All Franchises'}>
@@ -462,6 +525,21 @@ export default function Quotations() {
                           <span>View</span>
                         </button>
 
+                        {hasPermission('billing', 'edit') && ['published', 'accepted'].includes((q.status || '').toLowerCase()) && !q.financial_snapshot?.converted_order_id && (
+                          <button
+                            onClick={() => handleConvertToOrder(q)}
+                            className="inline-flex items-center space-x-1 rounded-md bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 border border-emerald-200 cursor-pointer"
+                            title="Convert Approved Quotation to Order"
+                          >
+                            <span>To Order</span>
+                          </button>
+                        )}
+                        {q.financial_snapshot?.converted_order_code && (
+                          <span className="inline-flex items-center rounded-md bg-emerald-100 px-2 py-1 text-[10px] font-bold text-emerald-800">
+                            {q.financial_snapshot.converted_order_code}
+                          </span>
+                        )}
+
                         {hasPermission('billing', 'edit') && (
                           <button
                             onClick={() => openEditModal(q)}
@@ -472,15 +550,14 @@ export default function Quotations() {
                           </button>
                         )}
 
-                        <a
-                          href={`${API_BASE_URL}/api/chat/quotations/${q.id}/pdf/?token=${localStorage.getItem('ww_access_token') || ''}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center space-x-1 rounded-md bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-700 hover:bg-sky-100 border border-sky-200"
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadQuotationPdf(q.id)}
+                          className="inline-flex items-center space-x-1 rounded-md bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-700 hover:bg-sky-100 border border-sky-200 cursor-pointer"
                         >
                           <Download className="h-3.5 w-3.5" />
                           <span>PDF</span>
-                        </a>
+                        </button>
 
                         {hasPermission('billing', 'delete') && (
                           <button
@@ -571,7 +648,28 @@ export default function Quotations() {
                         const unitP = parseFloat(it.unit_price || 0);
                         const qty = parseInt(it.quantity || 1, 10);
                         const sub = parseFloat(it.total_price || unitP * qty);
-                        return (
+                        const handleDownloadQuotationPdf = async (qId, official = false) => {
+    try {
+      const url = official ? `/api/chat/quotations/${qId}/pdf/?official=1&download=1` : `/api/chat/quotations/${qId}/pdf/`;
+      const res = await apiClient.get(url, { responseType: 'blob' });
+      const blobUrl = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to download quotation PDF.');
+    }
+  };
+
+  const handleConvertToOrder = async (q) => {
+    try {
+      const res = await apiClient.post(`/api/chat/quotations/${q.id}/convert-to-order/`);
+      alert(res.data?.message || `Converted to Order ${res.data?.order_code || ''}`);
+      fetchQuotations();
+    } catch (err) {
+      alert(err.response?.data?.error || err.message || 'Failed to convert quotation to order.');
+    }
+  };
+
+  return (
                           <tr key={idx}>
                             <td className="p-2.5 font-medium text-slate-800">{it.product_name || `SKU #${it.product_id}`} {it.package_size ? `(${it.package_size})` : ''}</td>
                             <td className="p-2.5 text-center font-bold text-slate-900">{it.tier_label || qty}</td>
@@ -647,15 +745,14 @@ export default function Quotations() {
 
             <div className="flex flex-wrap justify-between items-center gap-2 pt-3 border-t border-slate-100">
               <div className="flex flex-wrap gap-2">
-                <a
-                  href={`${API_BASE_URL}/api/chat/quotations/${selectedQuotation.id}/pdf/?official=1&download=1&token=${localStorage.getItem('ww_access_token') || ''}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center space-x-1.5 rounded-lg bg-sky-600 px-3.5 py-2 font-semibold text-white hover:bg-sky-500"
+                <button
+                  type="button"
+                  onClick={() => handleDownloadQuotationPdf(selectedQuotation.id, true)}
+                  className="inline-flex items-center space-x-1.5 rounded-lg bg-sky-600 px-3.5 py-2 font-semibold text-white hover:bg-sky-500 cursor-pointer"
                 >
                   <Download className="h-4 w-4" />
                   <span>Download Official PDF</span>
-                </a>
+                </button>
 
                 {hasPermission('billing', 'edit') && selectedQuotation.status !== 'draft' && (
                   <button
@@ -896,7 +993,28 @@ export default function Quotations() {
                   placeOfSupply: placeOfSupply || selF?.state || '',
                   buyerGstin: selF?.gst_number || '',
                 });
-                return (
+                const handleDownloadQuotationPdf = async (qId, official = false) => {
+    try {
+      const url = official ? `/api/chat/quotations/${qId}/pdf/?official=1&download=1` : `/api/chat/quotations/${qId}/pdf/`;
+      const res = await apiClient.get(url, { responseType: 'blob' });
+      const blobUrl = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to download quotation PDF.');
+    }
+  };
+
+  const handleConvertToOrder = async (q) => {
+    try {
+      const res = await apiClient.post(`/api/chat/quotations/${q.id}/convert-to-order/`);
+      alert(res.data?.message || `Converted to Order ${res.data?.order_code || ''}`);
+      fetchQuotations();
+    } catch (err) {
+      alert(err.response?.data?.error || err.message || 'Failed to convert quotation to order.');
+    }
+  };
+
+  return (
                   <div className="mt-3 rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-1 text-[11px]">
                     <div className="flex justify-between"><span>Base Quoted Amount:</span><strong>₹{gp.baseAmount.toFixed(2)}</strong></div>
                     {gp.discountAmount > 0 && <div className="flex justify-between text-emerald-700"><span>Discount ({discountPercent}%):</span><strong>-₹{gp.discountAmount.toFixed(2)}</strong></div>}

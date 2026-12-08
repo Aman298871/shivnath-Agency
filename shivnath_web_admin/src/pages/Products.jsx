@@ -591,7 +591,7 @@ export default function Products() {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block font-semibold text-slate-700 mb-1">Product Name *</label>
-              <input required value={newProductName} onChange={(e) => setNewProductName(e.target.value)} placeholder="e.g. Shivnath 500ml Water" className="w-full rounded-lg border border-slate-200 px-3 py-2" />
+              <input required value={newProductName} onChange={(e) => setNewProductName(e.target.value)} placeholder="e.g. SHIVNATH AGENCIES 500ml Water" className="w-full rounded-lg border border-slate-200 px-3 py-2" />
             </div>
             <div>
               <label className="block font-semibold text-slate-700 mb-1">SKU *</label>

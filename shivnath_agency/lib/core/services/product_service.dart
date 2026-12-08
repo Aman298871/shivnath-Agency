@@ -10,15 +10,15 @@ class ProductService {
   static final List<ProductModel> _defaultCatalog = [
     ProductModel(
       id: "1",
-      name: "Shivnath 200ml Event Bottle",
+      name: "SHIVNATH AGENCIES 200ml Event Bottle",
       sku: "SHV-200",
       category: "Water Bottles",
       size: "200 ML",
       price: 5.0,
       mrp: 5.0,
       unit: "Bottle",
-      image: "products/bhoomi_200ml.png",
-      stock: 500,
+      image: "products/shv_200.png",
+      stock: 0,
       description: "200ml event packaged drinking water bottle",
       status: "Active",
       packageType: "BOTTLE",
@@ -26,15 +26,15 @@ class ProductService {
     ),
     ProductModel(
       id: "2",
-      name: "Shivnath 250ml Mini Bottle",
+      name: "SHIVNATH AGENCIES 250ml Mini Bottle",
       sku: "SHV-250",
       category: "Water Bottles",
       size: "250 ML",
       price: 6.0,
       mrp: 6.0,
       unit: "Bottle",
-      image: "products/bhoomi_250ml.png",
-      stock: 500,
+      image: "products/shv_250.png",
+      stock: 0,
       description: "250ml mini packaged drinking water bottle",
       status: "Active",
       packageType: "BOTTLE",
@@ -42,15 +42,15 @@ class ProductService {
     ),
     ProductModel(
       id: "3",
-      name: "Shivnath 500ml Travel Bottle",
+      name: "SHIVNATH AGENCIES 500ml Travel Bottle",
       sku: "SHV-500",
       category: "Water Bottles",
       size: "500 ML",
       price: 10.0,
       mrp: 10.0,
       unit: "Bottle",
-      image: "products/bhoomi_500ml.png",
-      stock: 400,
+      image: "products/shv_500.png",
+      stock: 0,
       description: "500ml travel packaged drinking water bottle",
       status: "Active",
       packageType: "BOTTLE",
@@ -58,15 +58,15 @@ class ProductService {
     ),
     ProductModel(
       id: "4",
-      name: "Shivnath 1 Litre Premium Mineral Bottle",
+      name: "SHIVNATH AGENCIES 1 Litre Premium Mineral Bottle",
       sku: "SHV-1L",
       category: "Water Bottles",
       size: "1 Litre",
       price: 20.0,
       mrp: 20.0,
       unit: "Bottle",
-      image: "products/bhoomi_1l.png",
-      stock: 349,
+      image: "products/shv_1l.png",
+      stock: 0,
       description: "1 Litre premium packaged drinking water bottle",
       status: "Active",
       packageType: "BOTTLE",
@@ -74,7 +74,7 @@ class ProductService {
     ),
     ProductModel(
       id: "5",
-      name: "Shivnath 20 Litre Dispenser Jar",
+      name: "SHIVNATH AGENCIES 20 Litre Dispenser Jar",
       sku: "SHV-20L",
       category: "Water Jars",
       size: "20 Litre",
@@ -82,7 +82,7 @@ class ProductService {
       mrp: 60.0,
       unit: "Jar",
       image: "products/shv_20l.jpg",
-      stock: 180,
+      stock: 0,
       description: "20 Litre returnable dispenser water jar",
       status: "Active",
       packageType: "JAR",
@@ -90,7 +90,7 @@ class ProductService {
     ),
   ];
 
-  static List<ProductModel> products = List.from(_defaultCatalog);    
+  static List<ProductModel> products = [];    
 
   final SessionService _sessionService =
       SessionService();

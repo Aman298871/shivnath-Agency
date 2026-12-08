@@ -90,6 +90,7 @@ class PurchaseOrder(models.Model):
     STATUS_CHOICES = [
         ('DRAFT', 'Draft PO'),
         ('ORDERED', 'Placed / Ordered to Supplier'),
+        ('PARTIALLY_RECEIVED', 'Partially Received'),
         ('RECEIVED', 'Goods Received & Stock Updated'),
         ('CANCELLED', 'Cancelled'),
     ]
@@ -119,6 +120,16 @@ class PurchaseOrder(models.Model):
         max_digits=14,
         decimal_places=2,
         default=0.00
+    )
+    amount_paid = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        default=0.00
+    )
+    invoice_file = models.FileField(
+        upload_to='supplier_invoices/',
+        null=True,
+        blank=True
     )
     status = models.CharField(
         max_length=20,
@@ -194,3 +205,28 @@ class PurchaseOrderItem(models.Model):
         if not self.total_price:
             self.total_price = self.quantity * self.unit_price
         super().save(*args, **kwargs)
+
+
+class SupplierPayment(models.Model):
+    """Records full or partial payments made to a Supplier against Purchase Orders."""
+    PAYMENT_METHODS = [
+        ('BANK_TRANSFER', 'Bank Transfer / NEFT / RTGS'),
+        ('UPI', 'UPI'),
+        ('CASH', 'Cash'),
+        ('CHEQUE', 'Cheque'),
+    ]
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name='payments')
+    purchase_order = models.ForeignKey(PurchaseOrder, null=True, blank=True, on_delete=models.SET_NULL, related_name='payments')
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    payment_method = models.CharField(max_length=30, choices=PAYMENT_METHODS, default='BANK_TRANSFER')
+    reference_number = models.CharField(max_length=100, blank=True, default='')
+    payment_date = models.DateField(auto_now_add=True)
+    notes = models.TextField(blank=True, default='')
+    recorded_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name='recorded_supplier_payments')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"PAY -> {self.supplier.name} ₹{self.amount} ({self.payment_method})"

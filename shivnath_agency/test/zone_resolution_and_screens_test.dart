@@ -17,8 +17,8 @@ void main() {
       );
 
       // Verify that form elements render
-      expect(find.text('Create Customer Account'), findsOneWidget);
-      expect(find.text('District *'), findsOneWidget);
+      expect(find.text('Create your Water Wala account'), findsOneWidget);
+      expect(find.text('Mobile Number *'), findsOneWidget);
       expect(find.text('City *'), findsOneWidget);
       expect(find.text('Full Name *'), findsOneWidget);
 

@@ -427,6 +427,7 @@ class _AdminCustomersScreenState extends State<AdminCustomersScreen> {
                 child: DropdownButtonHideUnderline(
                   child: DropdownButton<String>(
                     value: _statusFilter,
+                    isExpanded: true,
                     icon: const Icon(Icons.arrow_drop_down, color: Color(0xFF64748B)),
                     style: const TextStyle(fontSize: 13, color: Color(0xFF1E293B), fontWeight: FontWeight.w600),
                     onChanged: (val) {

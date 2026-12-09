@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import (
     OrderListCreateView,
+    PublicWebsiteOrderView,
     OrderQRLookupView,
     OrderDetailView,
     OrderStatusUpdateView,
@@ -44,6 +45,7 @@ from billing.views import CustomerOutstandingBreakdownAPIView
 
 urlpatterns = [
     path('', OrderListCreateView.as_view()),
+    path('public-website-order/', PublicWebsiteOrderView.as_view(), name='public-website-order'),
     path('customer-outstanding/', CustomerOutstandingBreakdownAPIView.as_view(), name='orders-customer-outstanding'),
     path('bulk/', CustomerBulkOrderView.as_view(), name='bulk-orders'),
     path('custom-requests/', CustomBrandedOrderRequestView.as_view(), name='custom-branded-requests'),

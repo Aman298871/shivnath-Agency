@@ -386,6 +386,8 @@ class ProductionBatchSerializer(serializers.ModelSerializer):
             'units_per_box',
             'total_boxes',
             'costing_unit',
+            'pricing_basis',
+            'entered_price',
             'cost_per_peti',
             'selling_price_per_peti',
             'peti_produced',

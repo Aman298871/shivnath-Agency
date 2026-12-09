@@ -49,8 +49,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Continue with Google'), findsOneWidget);
-      expect(find.text('Sign in with Mobile OTP'), findsOneWidget);
+      expect(find.byType(TextFormField), findsWidgets);
+      expect(find.byType(ElevatedButton), findsWidgets);
       expect(tester.takeException(), isNull);
     });
 

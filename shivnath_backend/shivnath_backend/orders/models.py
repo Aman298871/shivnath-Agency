@@ -24,6 +24,7 @@ class Order(models.Model):
     ORDER_SOURCE_CHOICES = [
         ('FRANCHISE', 'Franchise Fulfilled'),
         ('DIRECT_COMPANY', 'Direct Company Fulfilled (Shivnath Agency Central Plant)'),
+        ('WEBSITE', 'Website Enquiry Converted Order'),
         ('WATER_WALLET_REDEMPTION', 'Water Wallet Redemption (Central Admin Fulfilled)'),
         ('WATER_WALLET', 'Water Wallet Payment (Central Admin Fulfilled)'),
     ]

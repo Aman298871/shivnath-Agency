@@ -89,25 +89,53 @@ def apply_custom_batch_pricing_atomic(batch, data, actor=None, is_initial=False)
     """
     from billing.tax_calculator import get_active_gst_config
 
-    if data.get('units_per_box') not in (None, ''):
-        try:
-            batch.units_per_box = max(1, int(data.get('units_per_box')))
-        except (TypeError, ValueError):
-            pass
-    if data.get('total_boxes') not in (None, ''):
-        try:
-            batch.total_boxes = max(0, int(data.get('total_boxes')))
-        except (TypeError, ValueError):
-            pass
-    if data.get('costing_unit') in ('PETI', 'UNIT', 'peti', 'unit'):
+    raw_basis = str(data.get('pricing_basis') or '').strip().upper()
+    if raw_basis:
+        if raw_basis not in ('PER_UNIT', 'PER_BOX'):
+            raise ValidationError("pricing_basis must be 'PER_UNIT' or 'PER_BOX'.")
+        batch.pricing_basis = raw_basis
+        batch.costing_unit = 'UNIT' if raw_basis == 'PER_UNIT' else 'PETI'
+    elif data.get('costing_unit') in ('PETI', 'UNIT', 'peti', 'unit'):
         batch.costing_unit = str(data.get('costing_unit')).upper()
+        batch.pricing_basis = 'PER_BOX' if batch.costing_unit == 'PETI' else 'PER_UNIT'
     elif not batch.costing_unit:
         batch.costing_unit = 'PETI'
 
-    upb = max(1, int(batch.units_per_box or 24))
+    if data.get('units_per_box') not in (None, ''):
+        try:
+            parsed_upb = int(data.get('units_per_box'))
+        except (TypeError, ValueError):
+            raise ValidationError("units_per_box must be a valid integer.")
+        if parsed_upb <= 0:
+            raise ValidationError("units_per_box must be greater than zero.")
+        batch.units_per_box = parsed_upb
+
+    if data.get('total_boxes') not in (None, ''):
+        try:
+            parsed_boxes = int(data.get('total_boxes'))
+        except (TypeError, ValueError):
+            raise ValidationError("total_boxes must be a valid integer.")
+        if parsed_boxes < 0:
+            raise ValidationError("total_boxes cannot be negative.")
+        batch.total_boxes = parsed_boxes
+
+    upb = max(1, int(batch.units_per_box or 1))
+    if batch.pricing_basis == 'PER_BOX' or (batch.costing_unit == 'PETI' and raw_basis == 'PER_BOX'):
+        if int(batch.total_boxes or 0) <= 0:
+            raise ValidationError("Total number of boxes/petis must be greater than zero for Per Box pricing.")
+        if int(batch.units_per_box or 0) <= 0:
+            raise ValidationError("Units per box must be greater than zero for Per Box pricing.")
+        expected_units = int(batch.total_boxes) * int(batch.units_per_box)
+        if int(batch.quantity_produced_units or 0) <= 0:
+            batch.quantity_produced_units = expected_units
+        elif int(batch.quantity_produced_units) != expected_units:
+            raise ValidationError(
+                f"Total units ({batch.quantity_produced_units}) must equal total boxes ({batch.total_boxes}) × units per box ({batch.units_per_box}) = {expected_units}."
+            )
+
     peti_count = int(batch.total_boxes or (int(batch.quantity_produced_units or 0) // upb) or 0)
     if peti_count <= 0 and batch.costing_unit == 'PETI':
-        peti_count = max(1, int(batch.quantity_produced_units or 1))
+        peti_count = max(1, int(batch.quantity_produced_units or 1) // upb or 1)
     peti_qty = Decimal(str(max(1, peti_count)))
     qty = Decimal(str(batch.quantity_produced_units or (peti_count * upb) or 0))
     cost_multiplier = peti_qty if batch.costing_unit == 'PETI' else qty
@@ -200,10 +228,23 @@ def apply_custom_batch_pricing_atomic(batch, data, actor=None, is_initial=False)
     batch_charge_per_unit = (Decimal(str(batch.additional_charges or '0.00')) / denom_qty) if denom_qty > Decimal('0') else Decimal('0.00')
     effective_unit_cost = base_unit_cost + Decimal(str(batch.per_unit_additional_charges or '0.00')) + batch_charge_per_unit
 
-    if data.get('selling_price_per_peti') not in (None, '') and bool(data.get('override_selling_price', False)):
+    entered_raw = data.get('entered_price')
+    if entered_raw not in (None, ''):
+        try:
+            entered_dec = Decimal(str(entered_raw)).quantize(Decimal('0.01'))
+        except Exception:
+            raise ValidationError("entered_price must be a valid decimal number.")
+        if entered_dec < Decimal('0.00'):
+            raise ValidationError("entered_price cannot be negative.")
+        batch.entered_price = entered_dec
+        selling_per_unit = entered_dec
+        extra_total = (Decimal(str(batch.per_unit_additional_charges or '0.00')) * denom_qty) + Decimal(str(batch.additional_charges or '0.00'))
+    elif data.get('selling_price_per_peti') not in (None, '') and bool(data.get('override_selling_price', False)):
         selling_per_unit = Decimal(str(data.get('selling_price_per_peti'))).quantize(Decimal('0.01'))
+        extra_total = Decimal('0.00')
     elif data.get('selling_price_per_unit') not in (None, '') and bool(data.get('override_selling_price', False)):
         selling_per_unit = Decimal(str(data.get('selling_price_per_unit'))).quantize(Decimal('0.01'))
+        extra_total = Decimal('0.00')
     else:
         mv = Decimal(str(batch.margin_value or '0.00'))
         if m_type == 'PERCENT':
@@ -212,11 +253,12 @@ def apply_custom_batch_pricing_atomic(batch, data, actor=None, is_initial=False)
             selling_per_unit = (effective_unit_cost + mv).quantize(Decimal('0.01'))
         else:
             selling_per_unit = effective_unit_cost.quantize(Decimal('0.01'))
+        extra_total = Decimal('0.00')
 
     if batch.costing_unit == 'PETI':
         batch.selling_price_per_peti = selling_per_unit
         batch.selling_price_per_unit = (selling_per_unit / Decimal(upb)).quantize(Decimal('0.01'))
-        batch.total_order_amount = (selling_per_unit * peti_qty).quantize(Decimal('0.01'))
+        batch.total_order_amount = ((selling_per_unit * peti_qty) + extra_total).quantize(Decimal('0.01'))
         if peti_count > 0:
             batch.peti_produced = peti_count
             if is_initial or batch.peti_remaining == 0 and batch.peti_dispatched == 0:
@@ -224,7 +266,7 @@ def apply_custom_batch_pricing_atomic(batch, data, actor=None, is_initial=False)
     else:
         batch.selling_price_per_unit = selling_per_unit
         batch.selling_price_per_peti = (selling_per_unit * Decimal(upb)).quantize(Decimal('0.01'))
-        batch.total_order_amount = (selling_per_unit * qty).quantize(Decimal('0.01'))
+        batch.total_order_amount = ((selling_per_unit * qty) + extra_total).quantize(Decimal('0.01'))
 
     if 'discount_amount' in data and data.get('discount_amount') is not None:
         batch.discount_amount = Decimal(str(data.get('discount_amount') or '0.00')).quantize(Decimal('0.01'))
@@ -463,6 +505,15 @@ def create_production_batch_atomic(
     unit_prod_cost = recipe_bom.total_production_cost_per_unit if bom_items else Decimal('0.00')
 
     # 3. Create Production Batch
+    resolved_upb = 0
+    if isinstance(custom_pricing, dict) and custom_pricing.get('units_per_box'):
+        try:
+            resolved_upb = int(custom_pricing.get('units_per_box'))
+        except Exception:
+            resolved_upb = 0
+    if resolved_upb <= 0:
+        resolved_upb = int(getattr(product, 'units_per_case', 0) or 24)
+
     batch = ProductionBatch.objects.create(
         batch_number=batch_number,
         product=product,
@@ -474,6 +525,7 @@ def create_production_batch_atomic(
         shelf_life_days=effective_shelf_life,
         manufacture_date=mfg_date,
         expiry_date=exp_date,
+        units_per_box=resolved_upb,
         quantity_produced_units=quantity_produced_units,
         quantity_remaining_company=quantity_produced_units,
         reserved_quantity=0,

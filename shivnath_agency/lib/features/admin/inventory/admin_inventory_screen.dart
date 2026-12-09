@@ -17,6 +17,7 @@ class AdminInventoryScreen extends StatefulWidget {
 
 class _AdminInventoryScreenState extends State<AdminInventoryScreen> {
   final InventoryRepository _inventoryService = InventoryRepository();
+  final ProductRepository _productRepo = ProductRepository();
 
   List<Map<String, dynamic>> inventory = [];
   List<Map<String, dynamic>> stockRequests = [];
@@ -36,7 +37,7 @@ class _AdminInventoryScreenState extends State<AdminInventoryScreen> {
       });
     }
 
-    final productsResult = await ProductRepository.fetchProducts(includeInactive: false);
+    final productsResult = await _productRepo.getProducts(activeOnly: true);
     final requestsResult = await _inventoryService.getStockRequests();
 
     if (!mounted) return;

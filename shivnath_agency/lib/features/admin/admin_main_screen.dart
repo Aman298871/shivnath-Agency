@@ -83,6 +83,7 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
     _orderPollTimer = null;
     RealTimeSyncService().removeProfileUpdatedListener(_handleProfileUpdated);
     RealTimeSyncService().removeDeactivatedListener(_handleAccountDeactivated);
+    RealTimeSyncService().stopSync();
     super.dispose();
   }
 

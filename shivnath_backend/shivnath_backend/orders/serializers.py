@@ -956,6 +956,9 @@ class OrderSerializer(serializers.ModelSerializer):
             prof = getattr(obj.created_by, 'profile', None)
             if prof and prof.phone:
                 return prof.phone
+        cfg = getattr(obj, 'custom_config_json', None) or {}
+        if isinstance(cfg, dict) and cfg.get('customer_phone'):
+            return str(cfg['customer_phone'])
         return ''
 
     def get_customer_email(self, obj):

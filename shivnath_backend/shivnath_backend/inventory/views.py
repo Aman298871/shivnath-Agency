@@ -2907,7 +2907,14 @@ class StockMovementAPIView(views.APIView):
     def post(self, request):
         from decimal import Decimal
         from django.db import transaction
+        from accounts.permissions import check_granular_permission
         from products.models import Product
+
+        if not check_granular_permission(request.user, 'inventory', 'edit'):
+            return Response(
+                {'error': "Permission Denied: Missing 'inventory:edit' privilege."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         movement_type = (request.data.get('movement_type') or '').strip().upper()
         entity_type = (request.data.get('entity_type') or 'PRODUCT').strip().upper()

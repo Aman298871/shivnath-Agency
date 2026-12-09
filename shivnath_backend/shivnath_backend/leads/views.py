@@ -88,6 +88,19 @@ class PublicLeadCaptureView(APIView):
     authentication_classes = []
 
     def post(self, request):
+        import re as _re2
+        from django.core.cache import cache
+
+        # Honeypot spam check
+        if str(request.data.get('website_hp') or request.data.get('honeypot') or '').strip():
+            return Response(
+                {'success': False, 'message': 'Invalid submission.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        raw_source = str(request.data.get('source', 'PUBLIC_CHATBOT')).strip().upper()
+        lead_source = raw_source if raw_source in {'PUBLIC_CHATBOT', 'WEBSITE', 'WHATSAPP', 'REFERRAL', 'DIRECT'} else 'PUBLIC_CHATBOT'
+
         name = str(request.data.get('name') or request.data.get('full_name') or '').strip()
         phone = str(request.data.get('phone', '')).strip()
         email = str(request.data.get('email', '')).strip().lower()
@@ -98,33 +111,71 @@ class PublicLeadCaptureView(APIView):
         experience = str(request.data.get('experience') or request.data.get('previous_experience', '')).strip()
         location = str(request.data.get('location') or request.data.get('preferred_location', '')).strip()
         territory = str(request.data.get('territory') or location).strip()
-        inquiry_type = str(request.data.get('inquiry_type', 'customer')).strip().lower()
-        if inquiry_type not in ['customer', 'franchise']:
+        raw_inquiry = str(request.data.get('inquiry_type') or request.data.get('inquiry') or 'customer').strip()
+        raw_inquiry_low = raw_inquiry.lower()
+        if 'franchise' in raw_inquiry_low or 'partnership' in raw_inquiry_low:
+            inquiry_type = 'franchise'
+        else:
             inquiry_type = 'customer'
         selected_options = request.data.get('selected_options', [])
-        notes = str(request.data.get('notes', '')).strip()
+        notes = str(request.data.get('notes') or request.data.get('message') or request.data.get('msg') or '').strip()
+        product_interest = str(request.data.get('product_interest', '')).strip()
+        quantity_interest = str(request.data.get('quantity', '')).strip()
+        website_page = str(request.data.get('website_page', '')).strip()
+        idempotency_key = str(request.data.get('idempotency_key', '')).strip()
         conversation_history = request.data.get('conversation_history', [])
 
-        # Strict mobile validation: EXACTLY 10 digits starting with 6, 7, 8, or 9
-        phone_raw = str(phone).strip()
-        if not phone_raw:
+        # Strict mobile validation: normalize +91/spaces/dashes -> EXACTLY 10 digits starting with 6, 7, 8, or 9
+        phone_digits = _re2.sub(r'\D', '', str(phone).strip())
+        if len(phone_digits) == 12 and phone_digits.startswith('91'):
+            phone_digits = phone_digits[2:]
+        elif len(phone_digits) == 11 and phone_digits.startswith('0'):
+            phone_digits = phone_digits[1:]
+        if not phone_digits:
             return Response(
                 {'success': False, 'message': 'Mobile number is required to register inquiry.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        import re as _re2
-        if not _re2.fullmatch(r'^[6-9]\d{9}$', phone_raw):
+        if not _re2.fullmatch(r'^[6-9]\d{9}$', phone_digits):
             return Response(
                 {'success': False, 'message': 'Mobile number must be exactly 10 digits and start with 6, 7, 8, or 9.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        phone = phone_raw
+        phone = phone_digits
 
-        # Strict name validation: 2-30 chars, at least some alphabetic, not purely numeric/symbol
+        # Rate-limit per phone and per IP (max 5 submissions per 10 min)
+        client_ip = (request.META.get('HTTP_X_FORWARDED_FOR', '').split(',')[0].strip() or request.META.get('REMOTE_ADDR', 'unknown'))
+        for rl_key in (f'lead_rl_phone_{phone}', f'lead_rl_ip_{client_ip}'):
+            cnt = cache.get(rl_key, 0)
+            if cnt >= 5 and not (idempotency_key and cache.get(f'lead_idem_{idempotency_key}')):
+                return Response(
+                    {'success': False, 'message': 'Too many enquiries submitted recently. Please wait a few minutes before trying again.'},
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
+
+        # Idempotency replay check
+        if idempotency_key:
+            existing_idem_id = cache.get(f'lead_idem_{idempotency_key}')
+            if existing_idem_id:
+                idem_lead = Lead.objects.filter(pk=existing_idem_id).first()
+                if idem_lead:
+                    return Response(
+                        {
+                            'success': True,
+                            'is_duplicate': True,
+                            'idempotent_replay': True,
+                            'message': 'Enquiry already received.',
+                            'lead': LeadSerializer(idem_lead).data,
+                        },
+                        status=status.HTTP_200_OK,
+                    )
+
+        # Strict name validation: 2-80 chars, at least some alphabetic, not purely numeric/symbol
         name_clean = name.strip()
-        if not name_clean or len(name_clean) < 2 or len(name_clean) > 30:
+        max_name_len = 80 if lead_source == 'WEBSITE' else 30
+        if not name_clean or len(name_clean) < 2 or len(name_clean) > max_name_len:
             return Response(
-                {'success': False, 'message': 'Full name must be between 2 and 30 characters.'},
+                {'success': False, 'message': f'Full name must be between 2 and {max_name_len} characters.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         if not _re2.search(r'[a-zA-Z]', name_clean) or _re2.fullmatch(r'^[0-9\W_]+$', name_clean):
@@ -134,20 +185,22 @@ class PublicLeadCaptureView(APIView):
             )
         name = name_clean
 
-        # Email validation: required field and valid format
+        # Email validation: required for chatbot, optional for WEBSITE (validated if provided)
         email_clean = str(email).strip().lower()
-        if not email_clean or email_clean in ['skip', 'skip email', 'none', 'null']:
+        if email_clean in ['skip', 'skip email', 'none', 'null']:
+            email_clean = ''
+        if not email_clean and lead_source != 'WEBSITE':
             return Response(
                 {'success': False, 'message': 'Email address is required to register inquiry.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        import re as _re3
-        email_regex = _re3.compile(r'^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$')
-        if not email_regex.fullmatch(email_clean):
-            return Response(
-                {'success': False, 'message': 'Please provide a valid email address.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        if email_clean:
+            email_regex = _re2.compile(r'^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$')
+            if not email_regex.fullmatch(email_clean):
+                return Response(
+                    {'success': False, 'message': 'Please provide a valid email address.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         email = email_clean
 
         norm_phone = _normalize_phone(phone)
@@ -210,7 +263,17 @@ class PublicLeadCaptureView(APIView):
                 ).first()
 
         # Build clean, structured note and inquiry details
-        note_details = f"Inquiry Category: {inquiry_type.upper()}"
+        source_label = 'Website Contact Form' if lead_source == 'WEBSITE' else 'Chatbot'
+        note_details = f"Source: {lead_source} ({source_label})"
+        note_details += f"\nInquiry Category: {inquiry_type.upper()}"
+        if raw_inquiry and raw_inquiry.lower() not in {'customer', 'franchise'}:
+            note_details += f"\nSelected Inquiry Type: {raw_inquiry}"
+        if product_interest:
+            note_details += f"\nProduct Interest: {product_interest}"
+        if quantity_interest:
+            note_details += f"\nEstimated Quantity: {quantity_interest}"
+        if website_page:
+            note_details += f"\nWebsite Page: {website_page}"
         if selected_options:
             if isinstance(selected_options, list):
                 opts_str = " -> ".join([str(o) for o in selected_options if o])
@@ -232,7 +295,7 @@ class PublicLeadCaptureView(APIView):
         if experience:
             note_details += f"\nExperience: {experience}"
         if notes:
-            note_details += f"\nSpecific Inquiry Notes: {notes}"
+            note_details += f"\nCustomer Message / Notes: {notes}"
 
         # Append formatted conversation transcript
         if conversation_history and isinstance(conversation_history, list):
@@ -280,22 +343,26 @@ class PublicLeadCaptureView(APIView):
             if existing_customer_profile and not existing_lead.converted_user:
                 existing_lead.converted_user = existing_customer_profile.user
             
-            existing_lead.notes = (existing_lead.notes + f"\n\n[{inquiry_type.upper()} UPDATE - {timezone.now().strftime('%d %b %Y %I:%M %p')}]\n" + note_details).strip()
+            existing_lead.notes = (existing_lead.notes + f"\n\n[{lead_source} {inquiry_type.upper()} UPDATE - {timezone.now().strftime('%d %b %Y %I:%M %p')}]\n" + note_details).strip()
             if not existing_lead.source or existing_lead.source in ['Public AI Chatbot', 'Public Inbound Chatbot', '']:
-                existing_lead.source = 'PUBLIC_CHATBOT'
+                existing_lead.source = lead_source
+            elif lead_source == 'WEBSITE' and existing_lead.source != 'WEBSITE':
+                existing_lead.source = 'WEBSITE'
+            if email and not existing_lead.email:
+                existing_lead.email = email
             existing_lead.save()
 
             LeadActivity.objects.create(
                 lead=existing_lead,
                 activity_type='whatsapp' if 'whatsapp' in notes.lower() else 'note',
-                title=f'Chatbot Inquiry Update ({inquiry_type.capitalize()})',
+                title=f'{source_label} Enquiry Update ({raw_inquiry or inquiry_type.capitalize()})',
                 description=note_details,
             )
 
             CRMActivityLog.objects.create(
                 lead=existing_lead,
                 activity_type='NOTE_ADDED',
-                description=f"Public Chatbot inquiry update received ({inquiry_type}). Notes: {note_details[:300]}"
+                description=f"{source_label} enquiry update received ({inquiry_type}). Notes: {note_details[:300]}"
             )
 
             # Link ChatSession
@@ -311,12 +378,6 @@ class PublicLeadCaptureView(APIView):
                 ChatSession.objects.filter(customer_email__iexact=email).filter(lead__isnull=True).update(lead=existing_lead)
 
             try:
-                AdminNotification.objects.create(
-                    title='Lead Inquiry Updated',
-                    message=f'Existing Lead {existing_lead.name} ({existing_lead.phone}) submitted a new {inquiry_type} inquiry via Chatbot.',
-                    notification_type='general',
-                    reference_id=existing_lead.id,
-                )
                 from accounts.fcm_services import notify_lead_created
                 notify_lead_created(existing_lead, is_update=True)
             except Exception:
@@ -334,6 +395,11 @@ class PublicLeadCaptureView(APIView):
                 except Exception:
                     pass
 
+            for rl_key in (f'lead_rl_phone_{phone}', f'lead_rl_ip_{client_ip}'):
+                cache.set(rl_key, cache.get(rl_key, 0) + 1, 600)
+            if idempotency_key:
+                cache.set(f'lead_idem_{idempotency_key}', existing_lead.id, 600)
+
             return Response(
                 {
                     'success': True,
@@ -346,6 +412,7 @@ class PublicLeadCaptureView(APIView):
 
         # Create brand new Lead
         new_lead = Lead.objects.create(
+            lead_type='FRANCHISE' if inquiry_type == 'franchise' else 'CUSTOMER',
             name=name,
             phone=phone,
             email=email,
@@ -362,7 +429,7 @@ class PublicLeadCaptureView(APIView):
             preferred_location=pref_loc or city or 'Raipur',
             score=score,
             status='NEW',
-            source='PUBLIC_CHATBOT',
+            source=lead_source,
             notes=note_details,
             converted_user=existing_customer_profile.user if existing_customer_profile else None,
         )
@@ -370,14 +437,14 @@ class PublicLeadCaptureView(APIView):
         LeadActivity.objects.create(
             lead=new_lead,
             activity_type='note',
-            title=f'New {inquiry_type.capitalize()} Chatbot Lead',
+            title=f'New {source_label} Lead ({raw_inquiry or inquiry_type.capitalize()})',
             description=note_details,
         )
 
         CRMActivityLog.objects.create(
             lead=new_lead,
             activity_type='STATUS_CHANGED',
-            description=f"Inbound public chatbot inquiry received. Source: PUBLIC_CHATBOT. Score: {new_lead.score_category} ({new_lead.lead_score_number})"
+            description=f"Inbound {source_label} enquiry received. Source: {lead_source}. Score: {new_lead.score_category} ({new_lead.lead_score_number})"
         )
 
         # Link ChatSession
@@ -393,12 +460,6 @@ class PublicLeadCaptureView(APIView):
             ChatSession.objects.filter(customer_email__iexact=email).filter(lead__isnull=True).update(lead=new_lead)
 
         try:
-            AdminNotification.objects.create(
-                title='New Lead Received',
-                message=f'New {inquiry_type} lead received from {new_lead.name} ({new_lead.phone}) in {territory or city}, District: {district}.',
-                notification_type='general',
-                reference_id=new_lead.id,
-            )
             from accounts.fcm_services import notify_lead_created
             notify_lead_created(new_lead, is_update=False)
         except Exception:
@@ -415,6 +476,11 @@ class PublicLeadCaptureView(APIView):
                 )
             except Exception:
                 pass
+
+        for rl_key in (f'lead_rl_phone_{phone}', f'lead_rl_ip_{client_ip}'):
+            cache.set(rl_key, cache.get(rl_key, 0) + 1, 600)
+        if idempotency_key:
+            cache.set(f'lead_idem_{idempotency_key}', new_lead.id, 600)
 
         return Response(
             {

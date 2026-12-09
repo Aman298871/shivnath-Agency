@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import '../../../core/repositories/inventory_repository.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../../../core/services/supplier_service.dart';
+import '../../../core/utils/safe_parse.dart';
 
 class AdminSuppliersScreen extends StatefulWidget {
   const AdminSuppliersScreen({super.key});
@@ -37,8 +39,8 @@ class _AdminSuppliersScreenState extends State<AdminSuppliersScreen> {
 
     if (statsResult["success"] == true && statsResult["data"]?["stats"] is Map) {
       final st = Map<String, dynamic>.from(statsResult["data"]["stats"]);
-      _purchaseOrdersCount = (st["purchase_orders_count"] as num?)?.toInt() ?? 0;
-      _pendingPaymentTotal = (st["pending_payment_total"] as num?)?.toDouble() ?? 0.0;
+      _purchaseOrdersCount = SafeParse.toInt(st["purchase_orders_count"]);
+      _pendingPaymentTotal = SafeParse.toDouble(st["pending_payment_total"]);
     }
 
     if (result["success"] == true) {
@@ -139,20 +141,184 @@ class _AdminSuppliersScreenState extends State<AdminSuppliersScreen> {
           ),
         ),
         if (desktop)
-          SizedBox(
-            width: 155,
-            height: 44,
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                minimumSize: const Size(155, 44),
-                maximumSize: const Size(155, 44),
+          Row(
+            children: [
+              SizedBox(
+                height: 44,
+                child: OutlinedButton.icon(
+                  onPressed: _openPurchaseOrdersDialog,
+                  icon: const Icon(Icons.receipt_long_outlined, size: 18),
+                  label: const Text('Purchase Orders', maxLines: 1, softWrap: false),
+                ),
               ),
-              onPressed: _supplierForm,
-              icon: const Icon(Icons.add, size: 18),
-              label: const Text('Add Supplier', maxLines: 1, softWrap: false),
-            ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 155,
+                height: 44,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    minimumSize: const Size(155, 44),
+                    maximumSize: const Size(155, 44),
+                  ),
+                  onPressed: _supplierForm,
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Add Supplier', maxLines: 1, softWrap: false),
+                ),
+              ),
+            ],
           ),
       ],
+    );
+  }
+
+  Future<void> _openPurchaseOrdersDialog() async {
+    final poRes = await _supplierService.getPurchaseOrders();
+    final rmRes = await InventoryRepository().getRawMaterials();
+    if (!mounted) return;
+    List<Map<String, dynamic>> pos = poRes['success'] == true && poRes['data']?['purchase_orders'] is List
+        ? List<Map<String, dynamic>>.from(poRes['data']['purchase_orders'])
+        : [];
+    final List<Map<String, dynamic>> rms = rmRes['success'] == true && rmRes['data'] is List
+        ? List<Map<String, dynamic>>.from(rmRes['data'])
+        : [];
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: Row(
+            children: [
+              const Expanded(child: Text('Purchase Orders & Receiving')),
+              TextButton.icon(
+                icon: const Icon(Icons.add, size: 16),
+                label: const Text('New PO'),
+                onPressed: _suppliers.isEmpty || rms.isEmpty
+                    ? null
+                    : () async {
+                        int selSup = SafeParse.toInt(_suppliers.first['id']);
+                        int selRm = SafeParse.toInt(rms.first['id']);
+                        final qtyCtrl = TextEditingController(text: '100');
+                        await showDialog(
+                          context: ctx,
+                          builder: (c2) => AlertDialog(
+                            title: const Text('Create Purchase Order'),
+                            content: SingleChildScrollView(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  DropdownButtonFormField<int>(
+                                    value: selSup,
+                                    isExpanded: true,
+                                    items: _suppliers
+                                        .map((s) => DropdownMenuItem<int>(
+                                              value: SafeParse.toInt(s['id']),
+                                              child: Text('${s['name']}', overflow: TextOverflow.ellipsis),
+                                            ))
+                                        .toList(),
+                                    onChanged: (v) => selSup = v ?? selSup,
+                                    decoration: const InputDecoration(labelText: 'Supplier'),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  DropdownButtonFormField<int>(
+                                    value: selRm,
+                                    isExpanded: true,
+                                    items: rms
+                                        .map((r) => DropdownMenuItem<int>(
+                                              value: SafeParse.toInt(r['id']),
+                                              child: Text('${r['name']}', overflow: TextOverflow.ellipsis),
+                                            ))
+                                        .toList(),
+                                    onChanged: (v) => selRm = v ?? selRm,
+                                    decoration: const InputDecoration(labelText: 'Raw Material'),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  TextField(controller: qtyCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Quantity')),
+                                ],
+                              ),
+                            ),
+                            actions: [
+                              TextButton(onPressed: () => Navigator.pop(c2), child: const Text('Cancel')),
+                              ElevatedButton(
+                                onPressed: () async {
+                                  final qty = double.tryParse(qtyCtrl.text.trim()) ?? 0;
+                                  if (qty <= 0) return;
+                                  final r = await _supplierService.createPurchaseOrder({
+                                    'supplier_id': selSup,
+                                    'items': [{'raw_material_id': selRm, 'quantity': qty}],
+                                  });
+                                  if (r['success'] == true && c2.mounted) {
+                                    Navigator.pop(c2);
+                                    final ref = await _supplierService.getPurchaseOrders();
+                                    if (ref['success'] == true) {
+                                      setDlg(() => pos = List<Map<String, dynamic>>.from(ref['data']['purchase_orders'] ?? []));
+                                    }
+                                    loadSuppliers();
+                                  }
+                                },
+                                child: const Text('Create'),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 520,
+            height: 360,
+            child: pos.isEmpty
+                ? const Center(child: Text('No purchase orders yet.'))
+                : ListView.separated(
+                    itemCount: pos.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (_, i) {
+                      final po = pos[i];
+                      final poId = SafeParse.toInt(po['id']);
+                      final due = SafeParse.toDouble(po['outstanding_amount']);
+                      return ListTile(
+                        title: Text('${po['po_number']} • ${po['supplier_name']}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                        subtitle: Text('Status: ${po['status']} • Total: ₹${po['grand_total']} • Due: ₹$due', style: const TextStyle(fontSize: 11.5)),
+                        trailing: Wrap(
+                          spacing: 4,
+                          children: [
+                            if (po['status'] != 'RECEIVED' && po['status'] != 'CANCELLED')
+                              TextButton(
+                                onPressed: () async {
+                                  final items = (po['items'] as List? ?? []).map((it) => {
+                                        'item_id': it['id'],
+                                        'received_quantity': it['remaining_quantity'],
+                                      }).toList();
+                                  final r = await _supplierService.receivePurchaseOrder(poId, items);
+                                  if (r['success'] == true) {
+                                    final ref = await _supplierService.getPurchaseOrders();
+                                    setDlg(() => pos = List<Map<String, dynamic>>.from(ref['data']['purchase_orders'] ?? []));
+                                    loadSuppliers();
+                                  }
+                                },
+                                child: const Text('Receive'),
+                              ),
+                            if (due > 0)
+                              TextButton(
+                                onPressed: () async {
+                                  final r = await _supplierService.recordPoPayment(poId, {'amount': due, 'payment_method': 'BANK_TRANSFER'});
+                                  if (r['success'] == true) {
+                                    final ref = await _supplierService.getPurchaseOrders();
+                                    setDlg(() => pos = List<Map<String, dynamic>>.from(ref['data']['purchase_orders'] ?? []));
+                                    loadSuppliers();
+                                  }
+                                },
+                                child: const Text('Pay Due'),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+        ),
+      ),
     );
   }
 

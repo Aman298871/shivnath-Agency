@@ -16,7 +16,11 @@ import {
   Building2,
   MapPin,
   Trash2,
+  Globe,
+  FileText,
+  Eye,
 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import apiClient from '../api/client';
 import Modal from '../components/common/Modal';
 import MetricCard from '../components/common/MetricCard';
@@ -39,6 +43,7 @@ const LEAD_STATUS_OPTIONS = [
 
 export default function LeadsFollowups() {
   const { hasPermission } = useAuth();
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState(() => {
     const p = new URLSearchParams(window.location.search).get('tab');
     return p === 'refills' ? 'refills' : p === 'followups' ? 'followups' : 'leads';
@@ -55,6 +60,11 @@ export default function LeadsFollowups() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [scoreFilter, setScoreFilter] = useState('ALL');
+  const [sourceFilter, setSourceFilter] = useState(() => {
+    const src = new URLSearchParams(window.location.search).get('source');
+    return src ? src.toUpperCase() : 'ALL';
+  });
+  const [detailLead, setDetailLead] = useState(null);
   const [followupTab, setFollowupTab] = useState('ALL'); // ALL | TODAY | OVERDUE | UPCOMING | COMPLETED
   const [completedWindow, setCompletedWindow] = useState('all'); // today | yesterday | week | month | all
 
@@ -282,17 +292,22 @@ export default function LeadsFollowups() {
   const filteredLeads = leads.filter((l) => {
     const lStatus = (l.status || '').toUpperCase();
     const lScore = (l.score_category || l.score || 'WARM').toUpperCase();
+    const lSource = (l.source || 'DIRECT').toUpperCase();
     if (statusFilter !== 'ALL' && lStatus !== statusFilter.toUpperCase()) return false;
     if (scoreFilter !== 'ALL' && lScore !== scoreFilter.toUpperCase()) return false;
+    if (sourceFilter !== 'ALL' && lSource !== sourceFilter.toUpperCase()) return false;
     if (!search) return true;
     const q = search.toLowerCase();
     return (
       (l.name || '').toLowerCase().includes(q) ||
       (l.phone || '').includes(q) ||
       (l.city || '').toLowerCase().includes(q) ||
-      (l.business_name || '').toLowerCase().includes(q)
+      (l.business_name || '').toLowerCase().includes(q) ||
+      (l.notes || '').toLowerCase().includes(q)
     );
   });
+
+  const websiteEnquiryCount = leads.filter((l) => (l.source || '').toUpperCase() === 'WEBSITE').length;
 
   const now = new Date();
   const todayStr = now.toISOString().slice(0, 10);
@@ -394,17 +409,29 @@ export default function LeadsFollowups() {
           </div>
 
           {/* Search & Dropdown Filters */}
-          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm grid grid-cols-1 md:grid-cols-4 gap-3">
+          <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm grid grid-cols-1 md:grid-cols-5 gap-3">
             <div className="relative md:col-span-2">
               <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search leads by name, mobile, city, or company..."
+                placeholder="Search leads, messages, mobile, city..."
                 className="w-full rounded-lg border border-slate-200 pl-9 pr-3 py-2 text-xs focus:border-sky-500 focus:outline-none"
               />
             </div>
+            <select
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value)}
+              className="rounded-lg border border-slate-200 px-3 py-2 text-xs bg-white font-semibold text-slate-700"
+            >
+              <option value="ALL">All Sources</option>
+              <option value="WEBSITE">Website Enquiries ({websiteEnquiryCount})</option>
+              <option value="PUBLIC_CHATBOT">Public Chatbot</option>
+              <option value="DIRECT">Direct Call / Inquiry</option>
+              <option value="WHATSAPP">WhatsApp</option>
+              <option value="REFERRAL">Referral</option>
+            </select>
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
@@ -469,7 +496,13 @@ export default function LeadsFollowups() {
                           >
                             {l.score_category || l.score || 'WARM'}
                           </span>
-                          <span className="block text-[10px] text-slate-400 mt-0.5">{l.source || 'DIRECT'}</span>
+                          {(l.source || '').toUpperCase() === 'WEBSITE' ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 border border-indigo-200 px-2 py-0.5 text-[10px] font-bold text-indigo-800 mt-1">
+                              <Globe className="h-2.5 w-2.5" /> Website Enquiry
+                            </span>
+                          ) : (
+                            <span className="block text-[10px] text-slate-400 mt-0.5">{l.source || 'DIRECT'}</span>
+                          )}
                         </td>
                         <td className="py-3.5">
                           <select
@@ -484,6 +517,13 @@ export default function LeadsFollowups() {
                         </td>
                         <td className="py-3.5 text-right">
                           <div className="inline-flex items-center gap-1.5">
+                            <button
+                              onClick={() => setDetailLead(l)}
+                              className="inline-flex items-center gap-1 rounded-md bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-100 cursor-pointer"
+                            >
+                              <Eye className="h-3 w-3" />
+                              <span>View</span>
+                            </button>
                             <button
                               onClick={() => {
                                 setFollowupModalLead(l);
@@ -818,6 +858,100 @@ export default function LeadsFollowups() {
             <button type="submit" className="rounded-lg bg-emerald-600 px-4 py-2 font-bold text-white hover:bg-emerald-700">Mark Completed</button>
           </div>
         </form>
+      </Modal>
+
+      {/* LEAD / WEBSITE ENQUIRY DETAIL MODAL */}
+      <Modal isOpen={!!detailLead} onClose={() => setDetailLead(null)} title={`Enquiry Details — ${detailLead?.name || ''}`}>
+        {detailLead && (
+          <div className="space-y-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <p className="text-sm font-bold text-slate-900">{detailLead.name}</p>
+                <p className="text-[11px] text-slate-500">
+                  Ref: {detailLead.lead_number || `#${detailLead.id}`} • {detailLead.city || 'Raipur'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {(detailLead.source || '').toUpperCase() === 'WEBSITE' && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 border border-indigo-200 px-2.5 py-0.5 text-[10px] font-bold text-indigo-800">
+                    <Globe className="h-3 w-3" /> Website Enquiry
+                  </span>
+                )}
+                <StatusBadge status={detailLead.status || 'NEW'} />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 border border-slate-100">
+              <div>
+                <span className="block text-[10px] font-semibold uppercase text-slate-400">Mobile</span>
+                <span className="font-mono font-bold text-slate-800">{detailLead.phone}</span>
+              </div>
+              <div>
+                <span className="block text-[10px] font-semibold uppercase text-slate-400">Email</span>
+                <span className="text-slate-700">{detailLead.email || '—'}</span>
+              </div>
+            </div>
+
+            <div>
+              <span className="block text-[10px] font-semibold uppercase text-slate-400 mb-1">Enquiry Message & Notes</span>
+              <div className="rounded-xl border border-slate-200 bg-white p-3 text-slate-700 whitespace-pre-wrap max-h-52 overflow-y-auto leading-relaxed">
+                {detailLead.notes || 'No notes recorded.'}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              <div className="flex flex-wrap gap-2">
+                {detailLead.phone && (
+                  <>
+                    <a
+                      href={`tel:${detailLead.phone}`}
+                      className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-200"
+                    >
+                      <Phone className="h-3.5 w-3.5" /> Call
+                    </a>
+                    <a
+                      href={`https://wa.me/91${String(detailLead.phone).replace(/\D/g, '').slice(-10)}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-700 hover:bg-emerald-100"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" /> WhatsApp
+                    </a>
+                  </>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {hasPermission('billing', 'edit') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const q = new URLSearchParams({
+                        lead_id: String(detailLead.id),
+                        name: detailLead.name || '',
+                        phone: detailLead.phone || '',
+                        email: detailLead.email || '',
+                        city: detailLead.city || '',
+                        source: detailLead.source || 'WEBSITE',
+                      });
+                      setDetailLead(null);
+                      navigate(`/quotations?${q.toString()}`);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 font-bold text-white hover:bg-sky-700 cursor-pointer"
+                  >
+                    <FileText className="h-3.5 w-3.5" /> Create Quotation
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDetailLead(null)}
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 font-semibold text-slate-600"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

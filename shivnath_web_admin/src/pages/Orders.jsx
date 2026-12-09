@@ -639,7 +639,12 @@ export default function Orders() {
                         <p className="text-[11px] text-slate-500">{ord.phone || ''}</p>
                       </td>
                       <td className="py-3.5 text-slate-600">
-                        {(ord.order_source === 'DIRECT_COMPANY' || ord.order_source === 'WATER_WALLET' || ord.order_source === 'WATER_WALLET_REDEMPTION' || !ord.serving_franchise || (typeof ord.franchise_name === 'string' && ord.franchise_name.includes('Direct'))) ? (
+                        {ord.order_source === 'WEBSITE' ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] bg-indigo-50 text-indigo-800 font-semibold border border-indigo-200 shadow-sm">
+                            <span className="h-1.5 w-1.5 rounded-full bg-indigo-500"></span>
+                            Website Enquiry
+                          </span>
+                        ) : (ord.order_source === 'DIRECT_COMPANY' || ord.order_source === 'WATER_WALLET' || ord.order_source === 'WATER_WALLET_REDEMPTION' || !ord.serving_franchise || (typeof ord.franchise_name === 'string' && ord.franchise_name.includes('Direct'))) ? (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] bg-emerald-50 text-emerald-800 font-semibold border border-emerald-200 shadow-sm">
                             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
                             Central Plant (Direct)
@@ -884,7 +889,12 @@ export default function Orders() {
                 <div className="mt-2 text-[11px] space-y-0.5">
                   <div className="flex flex-wrap items-center gap-1.5 text-slate-600">
                     <span className="font-semibold text-slate-700">Fulfillment Route:</span>
-                    {(selectedOrder.order_source === 'DIRECT_COMPANY' || selectedOrder.order_source === 'WATER_WALLET' || selectedOrder.order_source === 'WATER_WALLET_REDEMPTION' || !selectedOrder.serving_franchise || (typeof selectedOrder.franchise_name === 'string' && selectedOrder.franchise_name.includes('Direct'))) ? (
+                    {selectedOrder.order_source === 'WEBSITE' ? (
+                      <span className="inline-flex items-center gap-1 font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200">
+                        <span className="h-1.5 w-1.5 rounded-full bg-indigo-500"></span>
+                        Website Enquiry Order
+                      </span>
+                    ) : (selectedOrder.order_source === 'DIRECT_COMPANY' || selectedOrder.order_source === 'WATER_WALLET' || selectedOrder.order_source === 'WATER_WALLET_REDEMPTION' || !selectedOrder.serving_franchise || (typeof selectedOrder.franchise_name === 'string' && selectedOrder.franchise_name.includes('Direct'))) ? (
                       <span className="inline-flex items-center gap-1 font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                         <span className="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
                         Central Plant Direct Dispatch

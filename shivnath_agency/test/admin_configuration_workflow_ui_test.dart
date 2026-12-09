@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,8 +8,186 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shivnath_agency/features/admin/billing/delivery_pricing_dialog.dart';
 import 'package:shivnath_agency/features/admin/products/packaging_rules_dialog.dart';
 
+class _MockDeliveryHttpOverrides extends HttpOverrides {
+  bool simulateOffline = false;
+  final Map<String, dynamic> originData = {
+    'id': 1,
+    'name': 'Shivnath Agency Central Dispatch',
+    'depot_name': 'Shivnath Agency Central Dispatch',
+    'address': 'Ekta Nagar, Raipur',
+    'pincode': '492014',
+    'latitude': 21.267800,
+    'longitude': 81.671100,
+    'free_delivery_radius_km': 4.5,
+    'max_serviceable_radius_km': 175.0,
+    'default_delivery_charge': 45.0,
+    'is_active': true,
+  };
+
+  final List<Map<String, dynamic>> bandsData = [
+    {
+      'id': 1,
+      'name': 'Local Delivery (0-5 km)',
+      'min_distance_km': 0.0,
+      'max_distance_km': 5.0,
+      'delivery_charge': 30.0,
+      'is_active': true,
+      'is_supported': true,
+      'order': 1,
+    },
+    {
+      'id': 2,
+      'name': 'Outer Delivery (5-25 km)',
+      'min_distance_km': 5.0,
+      'max_distance_km': 25.0,
+      'delivery_charge': 75.0,
+      'is_active': true,
+      'is_supported': true,
+      'order': 2,
+    },
+  ];
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) => _MockHttpClient(this);
+}
+
+class _MockHttpClient implements HttpClient {
+  final _MockDeliveryHttpOverrides state;
+  _MockHttpClient(this.state);
+  @override
+  bool autoUncompress = true;
+  @override
+  Duration? connectionTimeout;
+  @override
+  Duration idleTimeout = const Duration(seconds: 15);
+  @override
+  int? maxConnectionsPerHost;
+  @override
+  String? userAgent;
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async => _MockHttpClientRequest(method, url, state);
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) => openUrl('GET', url);
+  @override
+  Future<HttpClientRequest> postUrl(Uri url) => openUrl('POST', url);
+  @override
+  Future<HttpClientRequest> putUrl(Uri url) => openUrl('PUT', url);
+  @override
+  Future<HttpClientRequest> patchUrl(Uri url) => openUrl('PATCH', url);
+  @override
+  Future<HttpClientRequest> deleteUrl(Uri url) => openUrl('DELETE', url);
+  @override
+  void close({bool force = false}) {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _MockHttpClientRequest implements HttpClientRequest {
+  @override
+  final String method;
+  final Uri url;
+  final _MockDeliveryHttpOverrides state;
+  final List<int> _body = [];
+  final _MockHttpHeaders _headers = _MockHttpHeaders();
+  _MockHttpClientRequest(this.method, this.url, this.state);
+  @override
+  HttpHeaders get headers => _headers;
+  @override
+  Encoding encoding = utf8;
+  @override
+  bool followRedirects = true;
+  @override
+  int maxRedirects = 5;
+  @override
+  bool persistentConnection = true;
+  @override
+  bool bufferOutput = true;
+  @override
+  int contentLength = -1;
+  @override
+  void add(List<int> data) => _body.addAll(data);
+  @override
+  Future<void> addStream(Stream<List<int>> stream) async => stream.forEach(_body.addAll);
+  @override
+  Future<HttpClientResponse> close() async {
+    if (state.simulateOffline) {
+      return _MockHttpClientResponse(500, utf8.encode('{"error":"offline"}'));
+    }
+    final path = url.path;
+    dynamic payload = {'success': true};
+    int code = 200;
+    if (path.contains('/delivery/origin')) {
+      if (method == 'POST' || method == 'PUT' || method == 'PATCH') {
+        final reqJson = jsonDecode(utf8.decode(_body)) as Map<String, dynamic>;
+        state.originData.addAll(reqJson);
+      }
+      payload = state.originData;
+    } else if (path.contains('/delivery/bands')) {
+      if (method == 'POST') {
+        final reqJson = jsonDecode(utf8.decode(_body)) as Map<String, dynamic>;
+        final newBand = {'id': state.bandsData.length + 1, ...reqJson};
+        state.bandsData.add(newBand);
+        payload = newBand;
+        code = 201;
+      } else {
+        payload = state.bandsData;
+      }
+    }
+    return _MockHttpClientResponse(code, utf8.encode(jsonEncode(payload)));
+  }
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _MockHttpHeaders implements HttpHeaders {
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {}
+  @override
+  void add(String name, Object value, {bool preserveHeaderCase = false}) {}
+  @override
+  void forEach(void Function(String name, List<String> values) action) {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _MockHttpClientResponse extends Stream<List<int>> implements HttpClientResponse {
+  @override
+  final int statusCode;
+  final List<int> _bytes;
+  _MockHttpClientResponse(this.statusCode, this._bytes);
+  @override
+  int get contentLength => _bytes.length;
+  @override
+  HttpHeaders get headers => _MockHttpHeaders();
+  @override
+  bool get isRedirect => false;
+  @override
+  bool get persistentConnection => false;
+  @override
+  List<RedirectInfo> get redirects => const [];
+  @override
+  String get reasonPhrase => 'OK';
+  @override
+  HttpClientResponseCompressionState get compressionState => HttpClientResponseCompressionState.notCompressed;
+  @override
+  StreamSubscription<List<int>> listen(void Function(List<int> event)? onData, {Function? onError, void Function()? onDone, bool? cancelOnError}) {
+    return Stream<List<int>>.fromIterable([_bytes]).listen(onData, onError: onError, onDone: onDone, cancelOnError: cancelOnError);
+  }
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+final _mockHttp = _MockDeliveryHttpOverrides();
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(() {
+    HttpOverrides.global = _mockHttp;
+  });
+  tearDownAll(() {
+    HttpOverrides.global = null;
+  });
 
   setUp(() {
     SharedPreferences.setMockInitialValues({
@@ -95,10 +275,16 @@ void main() {
         await tester.pumpAndSettle();
 
         // Verify Title and Tabs
-        expect(find.text('Delivery Origin & Radius Distance Pricing'), findsOneWidget);
-        expect(find.text('Dispatch & Radius'), findsOneWidget);
-        expect(find.text('Distance Bands'), findsOneWidget);
-        expect(find.text('Fee Simulator'), findsOneWidget);
+        final isMobile = width < 640;
+        expect(
+          find.text(isMobile
+              ? 'Delivery Radius & Distance Pricing'
+              : 'Delivery Origin & Radius Distance Pricing'),
+          findsOneWidget,
+        );
+        expect(find.text(isMobile ? 'Dispatch' : 'Dispatch & Radius'), findsOneWidget);
+        expect(find.text(isMobile ? 'Bands' : 'Distance Bands'), findsOneWidget);
+        expect(find.text(isMobile ? 'Simulator' : 'Fee Simulator'), findsOneWidget);
 
         // Verify no RenderFlex overflow
         for (final element in tester.allElements) {
@@ -169,6 +355,8 @@ void main() {
     // TEST 3: Distance Bands Tab & Status Badges
     // -------------------------------------------------------------------------
     testWidgets('Distance bands tab switches cleanly and displays cached/synced bands', (WidgetTester tester) async {
+      _mockHttp.simulateOffline = true;
+      addTearDown(() => _mockHttp.simulateOffline = false);
       tester.view.physicalSize = const Size(412.0, 900.0);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -185,8 +373,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Tap on Distance Bands tab
-      await tester.tap(find.text('Distance Bands'));
+      // Tap on Bands tab (mobile < 640px label)
+      await tester.tap(find.text('Bands'));
       await tester.pumpAndSettle();
 
       // Verify Add New Pricing Band card or Band elements render
@@ -205,6 +393,8 @@ void main() {
     // TEST 5: Save, Close, Reopen Workflow for Delivery Origin Settings
     // -------------------------------------------------------------------------
     testWidgets('Delivery origin save-close-reopen restores updated radius and default charge', (WidgetTester tester) async {
+      _mockHttp.simulateOffline = true;
+      addTearDown(() => _mockHttp.simulateOffline = false);
       tester.view.physicalSize = const Size(412.0, 900.0);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -222,7 +412,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Dispatch & Radius'), findsOneWidget);
+      expect(find.text('Dispatch'), findsOneWidget);
       expect(find.text('LOCAL CACHE'), findsWidgets);
 
       // 2. Simulate User Modifying Configuration and Saving to Cache
@@ -268,6 +458,8 @@ void main() {
     // TEST 6: Save, Close, Reopen Workflow for Distance Bands
     // -------------------------------------------------------------------------
     testWidgets('Distance bands save-close-reopen persists new band and pricing', (WidgetTester tester) async {
+      _mockHttp.simulateOffline = true;
+      addTearDown(() => _mockHttp.simulateOffline = false);
       tester.view.physicalSize = const Size(412.0, 900.0);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -327,7 +519,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Distance Bands'));
+      await tester.tap(find.text('Bands'));
       await tester.pumpAndSettle();
 
       // Verify the persisted band appears
@@ -338,6 +530,8 @@ void main() {
     // TEST 7: Save, Close, Reopen Workflow for 20L Jar MOQ & Packaging Rule
     // -------------------------------------------------------------------------
     testWidgets('Packaging rules save-close-reopen persists 20L Jar MOQ and partial carton rule', (WidgetTester tester) async {
+      _mockHttp.simulateOffline = true;
+      addTearDown(() => _mockHttp.simulateOffline = false);
       tester.view.physicalSize = const Size(412.0, 900.0);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -403,6 +597,8 @@ void main() {
     // TEST 8: Bottle Carton Rule Save-Close-Reopen (Carton size 24, MOQ 10, Strict Carton)
     // -------------------------------------------------------------------------
     testWidgets('Packaging rules save-close-reopen persists Bottle Carton size 24 and strict multiples', (WidgetTester tester) async {
+      _mockHttp.simulateOffline = true;
+      addTearDown(() => _mockHttp.simulateOffline = false);
       tester.view.physicalSize = const Size(412.0, 900.0);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -450,6 +646,8 @@ void main() {
     // TEST 9: Offline / Failed Save State Never Displays False Success or SERVER SYNCED
     // -------------------------------------------------------------------------
     testWidgets('Delivery origin offline / failed state never displays SERVER SYNCED', (WidgetTester tester) async {
+      _mockHttp.simulateOffline = true;
+      addTearDown(() => _mockHttp.simulateOffline = false);
       tester.view.physicalSize = const Size(412.0, 900.0);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -494,6 +692,8 @@ void main() {
     });
 
     testWidgets('Packaging rules offline / cached state displays Local Cache and never Server Synced', (WidgetTester tester) async {
+      _mockHttp.simulateOffline = true;
+      addTearDown(() => _mockHttp.simulateOffline = false);
       tester.view.physicalSize = const Size(412.0, 900.0);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {

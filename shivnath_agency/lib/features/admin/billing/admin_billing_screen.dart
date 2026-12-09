@@ -323,6 +323,7 @@ class _AdminBillingScreenState extends State<AdminBillingScreen> {
     }
 
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Expanded(
           child: Column(
@@ -340,52 +341,58 @@ class _AdminBillingScreenState extends State<AdminBillingScreen> {
             ],
           ),
         ),
-
-        OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size(0, 44),
-          ),
-          onPressed: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => const AdminFranchiseAccountsScreen(),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            alignment: WrapAlignment.end,
+            children: [
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 44),
+                ),
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const AdminFranchiseAccountsScreen(),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.account_balance_wallet_outlined),
+                label: const Text('Franchise Accounts'),
               ),
-            );
-          },
-          icon: const Icon(Icons.account_balance_wallet_outlined),
-          label: const Text('Franchise Accounts'),
-        ),
-        const SizedBox(width: 10),
-        OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size(0, 44),
-          ),
-          onPressed: () => PackagingRulesDialog.show(context),
-          icon: const Icon(Icons.inventory_2_outlined),
-          label: const Text('MOQ Rules'),
-        ),
-        const SizedBox(width: 10),
-        OutlinedButton.icon(
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size(0, 44),
-          ),
-          onPressed: () => DeliveryPricingDialog.show(context),
-          icon: const Icon(Icons.local_shipping_outlined),
-          label: const Text('Delivery Pricing'),
-        ),
-        const SizedBox(width: 10),
-        SizedBox(
-          width: 155,
-          height: 44,
-          child: ElevatedButton.icon(
-            style: ElevatedButton.styleFrom(
-              minimumSize: const Size(0, 44),
-              maximumSize: const Size(155, 44),
-            ),
-            onPressed: _createInvoice,
-            icon: const Icon(Icons.add),
-            label: const Text('New Invoice'),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 44),
+                ),
+                onPressed: () => PackagingRulesDialog.show(context),
+                icon: const Icon(Icons.inventory_2_outlined),
+                label: const Text('MOQ Rules'),
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 44),
+                ),
+                onPressed: () => DeliveryPricingDialog.show(context),
+                icon: const Icon(Icons.local_shipping_outlined),
+                label: const Text('Delivery Pricing'),
+              ),
+              SizedBox(
+                width: 155,
+                height: 44,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    minimumSize: const Size(0, 44),
+                    maximumSize: const Size(155, 44),
+                  ),
+                  onPressed: _createInvoice,
+                  icon: const Icon(Icons.add),
+                  label: const Text('New Invoice'),
+                ),
+              ),
+            ],
           ),
         ),
       ],

@@ -15,6 +15,7 @@ import '../features/franchise/franchise_main_screen.dart';
 import '../features/customer/orders/order_detail_screen.dart';
 import '../features/franchise/quotations/franchise_quotations_screen.dart';
 import '../features/admin/chat/admin_quotations_screen.dart';
+import '../features/admin/leads/admin_leads_screen.dart';
 
 class AppRoutes {
   static const String splash = '/';
@@ -50,6 +51,9 @@ class AppRoutes {
 
   static const String adminQuotations =
       '/admin/quotations';
+
+  static const String adminLeads =
+      '/admin/leads';
 
   static Route<dynamic> generateRoute(
     RouteSettings settings,
@@ -159,6 +163,21 @@ class AppRoutes {
         return MaterialPageRoute(
           builder: (_) =>
               const AdminQuotationsScreen(),
+          settings: settings,
+        );
+
+      // Admin Leads & Website Enquiries
+      case adminLeads:
+        final lArgs = settings.arguments;
+        int? initialLeadId;
+        if (lArgs is Map) {
+          initialLeadId = int.tryParse((lArgs['leadId'] ?? lArgs['lead_id'] ?? '').toString());
+        }
+        return MaterialPageRoute(
+          builder: (_) => Scaffold(
+            appBar: AppBar(title: const Text('Leads & Website Enquiries')),
+            body: AdminLeadsScreen(initialLeadId: initialLeadId),
+          ),
           settings: settings,
         );
 

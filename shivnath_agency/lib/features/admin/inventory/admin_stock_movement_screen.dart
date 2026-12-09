@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/services/api_client.dart';
 import '../../../core/services/session_service.dart';
+import '../../../core/utils/safe_parse.dart';
 import '../../../core/theme/brand_colors.dart';
 
 class AdminStockMovementScreen extends StatefulWidget {
@@ -28,6 +29,7 @@ class _AdminStockMovementScreenState extends State<AdminStockMovementScreen> {
 
   List<dynamic> _products = [];
   List<dynamic> _rawMaterials = [];
+  List<dynamic> _recentLedger = [];
   int? _selectedEntityId;
 
   final _qtyCtrl = TextEditingController(text: '1');
@@ -80,6 +82,7 @@ class _AdminStockMovementScreenState extends State<AdminStockMovementScreen> {
       final responses = await Future.wait([
         ApiClient.get(Uri.parse('${AppConstants.apiBaseUrl}/api/products/?all=true'), headers: headers),
         ApiClient.get(Uri.parse('${AppConstants.apiBaseUrl}/api/inventory/raw-materials/'), headers: headers),
+        ApiClient.get(Uri.parse('${AppConstants.apiBaseUrl}/api/inventory/ledger/?limit=20'), headers: headers),
       ]);
       if (responses[0].statusCode == 200) {
         final d0 = jsonDecode(responses[0].body);
@@ -92,6 +95,10 @@ class _AdminStockMovementScreenState extends State<AdminStockMovementScreen> {
         final d1 = jsonDecode(responses[1].body);
         _rawMaterials = d1 is List ? d1 : (d1['raw_materials'] ?? d1['results'] ?? []);
       }
+      if (responses[2].statusCode == 200) {
+        final d2 = jsonDecode(responses[2].body);
+        _recentLedger = d2 is List ? d2 : (d2['transactions'] ?? d2['ledger'] ?? d2['results'] ?? []);
+      }
       _syncDefaultSelection();
     } catch (_) {
       _error = 'Failed to load products and raw materials.';
@@ -103,7 +110,7 @@ class _AdminStockMovementScreenState extends State<AdminStockMovementScreen> {
   void _syncDefaultSelection() {
     final list = _entityType == 'PRODUCT' ? _products : _rawMaterials;
     if (list.isNotEmpty) {
-      _selectedEntityId = (list.first['id'] as num?)?.toInt();
+      _selectedEntityId = SafeParse.tryInt(list.first['id']);
     } else {
       _selectedEntityId = null;
     }
@@ -235,7 +242,7 @@ class _AdminStockMovementScreenState extends State<AdminStockMovementScreen> {
                       border: const OutlineInputBorder(),
                     ),
                     items: items.map((it) {
-                      final id = (it['id'] as num).toInt();
+                      final id = SafeParse.toInt(it['id']);
                       final name = it['name']?.toString() ?? '#$id';
                       final sku = it['sku']?.toString() ?? '';
                       final label = sku.isNotEmpty ? '$name ($sku)' : name;
@@ -249,10 +256,10 @@ class _AdminStockMovementScreenState extends State<AdminStockMovementScreen> {
                   const SizedBox(height: 6),
 
                   if (_entityType == 'PRODUCT' && _selectedEntityId != null) (() {
-                    final sel = _products.firstWhere((p) => (p['id'] as num).toInt() == _selectedEntityId, orElse: () => <String, dynamic>{});
+                    final sel = _products.firstWhere((p) => SafeParse.tryInt(p['id']) == _selectedEntityId, orElse: () => <String, dynamic>{});
                     if (sel.isEmpty) return const SizedBox.shrink();
-                    final upb = max(1, ((sel['units_per_case'] ?? sel['units_per_box'] ?? 24) as num).toInt());
-                    final prevStock = ((sel['stock'] ?? 0) as num).toInt();
+                    final upb = max(1, SafeParse.toInt(sel['units_per_case'] ?? sel['units_per_box'], 24));
+                    final prevStock = SafeParse.toInt(sel['stock']);
                     final prevPeti = prevStock ~/ upb;
                     final prevLoose = prevStock % upb;
 
@@ -282,27 +289,33 @@ class _AdminStockMovementScreenState extends State<AdminStockMovementScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
                                     const Text('Movement Action:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF475569))),
-                                    Text(
-                                      '${_movementType == 'STOCK_IN' ? '+' : '−'} $qVal ${_unitMode == 'PETI' ? 'Peti' : 'Bottles'} ($movBottles Bottles)',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w800,
-                                        color: _movementType == 'STOCK_IN' ? const Color(0xFF15803D) : const Color(0xFFB91C1C),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        '${_movementType == 'STOCK_IN' ? '+' : '−'} $qVal ${_unitMode == 'PETI' ? 'Peti' : 'Bottles'} ($movBottles Bottles)',
+                                        textAlign: TextAlign.right,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w800,
+                                          color: _movementType == 'STOCK_IN' ? const Color(0xFF15803D) : const Color(0xFFB91C1C),
+                                        ),
                                       ),
                                     ),
                                   ],
                                 ),
                                 const SizedBox(height: 4),
                                 Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
                                     const Text('Updated New Stock:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF1E1B4B))),
-                                    Text(
-                                      '$newPeti Peti ${newLoose > 0 ? "+ $newLoose Loose" : ""} ($newStock Total Bottles)',
-                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF312E81)),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        '$newPeti Peti ${newLoose > 0 ? "+ $newLoose Loose" : ""} ($newStock Total Bottles)',
+                                        textAlign: TextAlign.right,
+                                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF312E81)),
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -346,7 +359,7 @@ class _AdminStockMovementScreenState extends State<AdminStockMovementScreen> {
                       value: _reason,
                       isExpanded: true,
                       decoration: const InputDecoration(labelText: 'Reason *', border: OutlineInputBorder()),
-                      items: _reasons.map((r) => DropdownMenuItem(value: r, child: Text(r))).toList(),
+                      items: _reasons.map((r) => DropdownMenuItem(value: r, child: Text(r, overflow: TextOverflow.ellipsis))).toList(),
                       onChanged: (v) => setState(() => _reason = v ?? _reason),
                     ),
                     const SizedBox(height: 12),
@@ -382,6 +395,26 @@ class _AdminStockMovementScreenState extends State<AdminStockMovementScreen> {
                           : (_movementType == 'STOCK_IN' ? 'Confirm Stock In (Product Aaya)' : 'Confirm Stock Out (Product Gaya)')),
                     ),
                   ),
+                  const SizedBox(height: 20),
+                  const Text('Recent Stock Ledger (Today & History)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                  const SizedBox(height: 8),
+                  if (_recentLedger.isEmpty)
+                    const Text('No stock ledger transactions recorded yet.', style: TextStyle(color: Colors.grey, fontSize: 12))
+                  else
+                    ..._recentLedger.take(15).map((tx) {
+                      final m = tx is Map ? tx : {};
+                      final qty = SafeParse.toDouble(m['quantity']);
+                      final pos = qty >= 0;
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        child: ListTile(
+                          dense: true,
+                          title: Text('${m['item_name'] ?? m['product_name'] ?? m['raw_material_name'] ?? 'Item'} (${m['transaction_type'] ?? ''})', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                          subtitle: Text('${m['notes'] ?? ''}\nBy ${m['actor_name'] ?? 'Admin'} • ${m['timestamp'] ?? ''}', style: const TextStyle(fontSize: 11)),
+                          trailing: Text('${pos ? '+' : ''}${qty.toStringAsFixed(0)}', style: TextStyle(fontWeight: FontWeight.w800, color: pos ? const Color(0xFF15803D) : const Color(0xFFDC2626))),
+                        ),
+                      );
+                    }),
                 ],
               ),
             ),

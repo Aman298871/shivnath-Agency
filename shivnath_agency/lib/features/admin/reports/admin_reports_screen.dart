@@ -4,8 +4,11 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/constants/app_constants.dart';
 import '../../../core/repositories/inventory_repository.dart';
+import '../../../core/services/api_client.dart';
 import '../../../core/services/report_service.dart';
+import '../../../core/services/session_service.dart';
 import '../../../core/widgets/app_toast.dart';
 
 import 'daily_pl_report_screen.dart';
@@ -33,9 +36,11 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
   List<Map<String, dynamic>> franchiseActivity = [];
   List<Map<String, dynamic>> leadActivity = [];
   List<Map<String, dynamic>> reportsLog = [];
+  Map<String, dynamic> dailyClosingSummary = {};
+  List<Map<String, dynamic>> dailyRegisterEntries = [];
 
   int _selectedActivityTab =
-      0; // 0: Customer Orders, 1: Franchise Stock, 2: CRM Leads, 3: Daily Reports
+      0; // 0: Customer Orders, 1: Franchise Stock, 2: CRM Leads, 3: Daily Reports, 4: Daily Business Register
 
   @override
   void initState() {
@@ -82,6 +87,26 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
         startDate: startDate,
         endDate: endDate,
       );
+
+      try {
+        final token = await SessionService().getAccessToken();
+        if (token != null && token.isNotEmpty) {
+          final regQuery = startDate != null && endDate != null
+              ? 'period=custom&start_date=$startDate&end_date=$endDate'
+              : 'period=${apiPeriod ?? 'today'}';
+          final regResp = await ApiClient.get(
+            Uri.parse('${AppConstants.apiBaseUrl}/api/inventory/daily-register/?$regQuery'),
+            headers: {'Authorization': 'Bearer $token'},
+          );
+          if (regResp.statusCode == 200) {
+            final regData = jsonDecode(regResp.body);
+            if (regData is Map) {
+              dailyClosingSummary = Map<String, dynamic>.from(regData['closing_summary'] ?? {});
+              dailyRegisterEntries = List<Map<String, dynamic>>.from(regData['entries'] ?? []);
+            }
+          }
+        }
+      } catch (_) {}
 
       if (!mounted) return;
 
@@ -806,6 +831,12 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
                     'Daily Reports History (${reportsLog.length})',
                     Icons.auto_graph_outlined,
                   ),
+                  const SizedBox(width: 8),
+                  _tabChip(
+                    4,
+                    'Daily Business Register (${dailyRegisterEntries.length})',
+                    Icons.receipt_long_outlined,
+                  ),
                 ],
               ),
             ),
@@ -868,6 +899,8 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
         return _leadsTable();
       case 3:
         return _dailyReportsLogTable();
+      case 4:
+        return _dailyRegisterTab();
       default:
         return const SizedBox();
     }
@@ -876,6 +909,65 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
   // =========================================================
   // 1. CUSTOMER ORDERS TABLE
   // =========================================================
+
+  Widget _dailyRegisterTab() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              _closingChip('Stock In', '${dailyClosingSummary['stock_in_units'] ?? 0} units'),
+              _closingChip('RM Consumed', '${dailyClosingSummary['raw_material_consumed'] ?? 0}'),
+              _closingChip('Peti Produced', '${dailyClosingSummary['total_peti_produced'] ?? 0} Peti'),
+              _closingChip('Payments Recd', '₹${dailyClosingSummary['payments_received'] ?? 0}'),
+              _closingChip('Expenses', '₹${dailyClosingSummary['expenses_total'] ?? 0}'),
+              _closingChip('Net Profit', '₹${dailyClosingSummary['net_profit'] ?? 0}'),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (dailyRegisterEntries.isEmpty)
+            _emptyState('No register transactions in selected period.')
+          else
+            ...dailyRegisterEntries.take(50).map((e) => Container(
+                  padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                  decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFF1F5F9)))),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('${e['tx_id'] ?? ''} • ${e['tx_type'] ?? ''}', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF0F172A))),
+                            Text('${e['item'] ?? ''} (${e['quantity'] ?? 0} ${e['unit'] ?? ''}) • ${e['actor'] ?? 'System'}', style: const TextStyle(fontSize: 11, color: Color(0xFF475569))),
+                          ],
+                        ),
+                      ),
+                      Text('₹${e['amount'] ?? 0}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0284C7))),
+                    ],
+                  ),
+                )),
+        ],
+      ),
+    );
+  }
+
+  Widget _closingChip(String label, String val) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFE2E8F0))),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 10, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
+          Text(val, style: const TextStyle(fontSize: 12.5, color: Color(0xFF0F172A), fontWeight: FontWeight.w800)),
+        ],
+      ),
+    );
+  }
 
   Widget _customerOrdersTable() {
     if (customerActivity.isEmpty) {

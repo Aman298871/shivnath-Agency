@@ -492,7 +492,13 @@ def notify_order_created(order):
     client_name = order.client_name or (order.created_by.get_full_name() if order.created_by else 'Customer')
     amount = order.amount or order.grand_total or 0.0
     items_count = order.items_count or (order.items.count() if hasattr(order, 'items') else 1)
-    is_direct = getattr(order, 'order_source', '') == 'DIRECT_COMPANY' or not order.serving_franchise
+    is_website = getattr(order, 'order_source', '') == 'WEBSITE'
+    is_direct = (not is_website) and (getattr(order, 'order_source', '') == 'DIRECT_COMPANY' or not order.serving_franchise)
+    customer_phone = (
+        getattr(order, 'phone', '')
+        or ((getattr(order, 'custom_config_json', None) or {}).get('customer_phone', '') if isinstance(getattr(order, 'custom_config_json', None), dict) else '')
+        or (getattr(getattr(order.created_by, 'profile', None), 'phone', '') if order.created_by else '')
+    )
 
     # Fetch product summary for meaningful notification body
     item_summary = ""
@@ -503,8 +509,12 @@ def notify_order_created(order):
     except Exception:
         pass
 
-    title = "New Customer Order"
-    if is_direct:
+    title = "New Website Order" if is_website else "New Customer Order"
+    if is_website:
+        phone_part = f" ({customer_phone})" if customer_phone else ""
+        admin_body = f"Website Customer: {client_name}{phone_part} • #{order.order_code}{item_summary} • ₹{amount:,.2f} [WEBSITE]"
+        cust_body = f"Your website order #{order.order_code} for ₹{amount:,.2f}{item_summary} has been received by Shivnath Agencies."
+    elif is_direct:
         admin_body = f"Customer: {client_name} • #{order.order_code}{item_summary} • ₹{amount:,.2f} (Direct Company Order)"
         cust_body = f"Your order #{order.order_code} for ₹{amount:,.2f}{item_summary} has been placed with WaterNow Central Dispatch."
     else:
@@ -515,8 +525,9 @@ def notify_order_created(order):
     # 1. In-App Notification records (idempotent)
     try:
         from accounts.models import AdminNotification, FranchiseNotification, CustomerNotification
+        notif_title = f"New Website Order: #{order.order_code}" if is_website else f"New Customer Order: #{order.order_code}"
         an, c_an = AdminNotification.objects.get_or_create(
-            title=f"New Customer Order: #{order.order_code}",
+            title=notif_title,
             notification_type='order_placed',
             reference_id=order.id,
             defaults={'message': admin_body}
@@ -1103,12 +1114,22 @@ def notify_franchise_registered(franchise):
 
     try:
         from accounts.models import publish_system_event
+        owner_phone = getattr(franchise, 'phone', '') or getattr(getattr(getattr(franchise, 'user', None), 'profile', None), 'phone', '')
+        owner_email = getattr(franchise, 'email', '') or getattr(getattr(franchise, 'user', None), 'email', '')
+        owner_name = (getattr(franchise, 'user', None).get_full_name() or getattr(franchise, 'user', None).username) if getattr(franchise, 'user', None) else b_name
         publish_system_event(
             event_type='franchise.registered',
             payload={
+                'id': franchise.id,
                 'franchise_id': franchise.id,
                 'business_name': b_name,
+                'applicant_name': owner_name or b_name,
+                'phone': owner_phone,
+                'email': owner_email,
                 'city': city,
+                'address': getattr(franchise, 'address', ''),
+                'status': getattr(franchise, 'status', 'pending'),
+                'created_at': franchise.created_at.isoformat() if getattr(franchise, 'created_at', None) else '',
                 'message': body,
             },
             target_scope='global',
@@ -1202,11 +1223,14 @@ def notify_lead_created(lead, is_update=False):
 
     try:
         from accounts.models import AdminNotification
+        notif_title = f"New Website Enquiry: {lead.name}" if lead.source == 'WEBSITE' else f"New Lead: {lead.name}"
         an, created = AdminNotification.objects.get_or_create(
-            title=f"New Lead: {lead.name}",
             notification_type='general',
             reference_id=lead.id,
-            defaults={'message': f"{lead.name} ({lead.phone}) inquired from {location}. Source: {src_label}. Status: {lead.get_status_display()}."}
+            defaults={
+                'title': notif_title,
+                'message': f"{lead.name} ({lead.phone}) inquired from {location}. Source: {src_label}. Status: {lead.get_status_display()}.",
+            }
         )
         if created:
             logger.info("FCM: [NOTIFICATION_CREATED] AdminNotification #%d for Lead %s", an.id, lead.name)

@@ -798,6 +798,25 @@ class NotificationService with WidgetsBindingObserver {
       return;
     }
 
+    // 2b. Direct deep-link to Admin Leads / Website Enquiries
+    final eventType = (data['event_type'] ?? '').toString().toLowerCase();
+    final rawLeadId = data['lead_id'] ?? data['entity_id'] ?? data['reference_id'];
+    if (eventType == 'new_lead' ||
+        screen == 'admin_leads' ||
+        notifType == 'lead_alert' ||
+        notifType.contains('lead')) {
+      if (userRole == 'admin' || userRole == 'super_admin') {
+        final parsedLeadId = int.tryParse(rawLeadId?.toString() ?? '');
+        nav.pushNamed(
+          AppRoutes.adminLeads,
+          arguments: parsedLeadId != null ? {'leadId': parsedLeadId} : null,
+        );
+      } else {
+        nav.pushNamed(AppRoutes.customerDashboard);
+      }
+      return;
+    }
+
     if (screen.contains('admin') || notifType.contains('order_placed')) {
       if (userRole == 'admin' || userRole == 'super_admin') {
         nav.pushNamed(AppRoutes.adminDashboard);

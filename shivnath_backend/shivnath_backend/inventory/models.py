@@ -277,6 +277,20 @@ class ProductionBatch(models.Model):
         choices=[('PETI', 'Peti / Box'), ('UNIT', 'Individual Unit / Bottle')],
         default='PETI',
     )
+    pricing_basis = models.CharField(
+        max_length=16,
+        choices=[('PER_UNIT', 'Per Bottle / Unit'), ('PER_BOX', 'Per Box / Peti')],
+        blank=True,
+        default='',
+        help_text="Explicit pricing basis selected by admin (PER_UNIT or PER_BOX); blank for legacy records."
+    )
+    entered_price = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Original price entered by admin in the selected pricing_basis."
+    )
     cost_per_peti = models.DecimalField(
         max_digits=12,
         decimal_places=2,

@@ -89,6 +89,9 @@ export default function PlantStock() {
   const [customCartonType, setCustomCartonType] = useState('');
   const [customUnitsPerBox, setCustomUnitsPerBox] = useState('24');
   const [customTotalBoxes, setCustomTotalBoxes] = useState('');
+  const [customUseBoxPackaging, setCustomUseBoxPackaging] = useState(true);
+  const [customPricingBasis, setCustomPricingBasis] = useState('PER_UNIT'); // 'PER_UNIT' | 'PER_BOX'
+  const [customEnteredPrice, setCustomEnteredPrice] = useState('');
   const [customRequiredDeliveryDate, setCustomRequiredDeliveryDate] = useState('');
   const [quotationCreatingId, setQuotationCreatingId] = useState(null);
 
@@ -297,35 +300,55 @@ export default function PlantStock() {
     setIsBatchModalOpen(true);
   };
 
-  const computeLiveCustomPricing = (qtyUnits, comps, perUnitChg, batchChg, mType, mVal, applyGstFlag, gstPct, receivedAmt) => {
-    const upb = Math.max(1, parseInt(customUnitsPerBox || 24, 10));
+  const computeLiveCustomPricing = (qtyUnits, comps, perUnitChg, batchChg, mType, mVal, applyGstFlag, gstPct, receivedAmt, basisOverride, enteredOverride, boxEnabledOverride) => {
+    const useBox = boxEnabledOverride !== undefined ? boxEnabledOverride : customUseBoxPackaging;
+    const basis = (basisOverride || customPricingBasis || 'PER_UNIT').toUpperCase();
+    const isPerBox = basis === 'PER_BOX';
+    const upb = useBox ? Math.max(1, parseInt(customUnitsPerBox || 24, 10)) : 1;
+    const boxes = useBox ? Math.max(0, parseInt(customTotalBoxes || 0, 10)) : 0;
     const totalBottles = Math.max(0, parseInt(qtyUnits || 0, 10));
-    const completePeti = Math.floor(totalBottles / upb);
-    const looseBottles = totalBottles % upb;
-    const boxes = parseInt(customTotalBoxes || 0, 10);
-    const petiQty = boxes > 0 ? boxes : (completePeti + (looseBottles > 0 ? looseBottles / upb : 0));
+    const completePeti = useBox ? Math.floor(totalBottles / upb) : 0;
+    const looseBottles = useBox ? (totalBottles % upb) : totalBottles;
+    const petiQty = useBox ? (boxes > 0 ? boxes : (completePeti + (looseBottles > 0 ? looseBottles / upb : 0))) : 0;
+    const denomQty = isPerBox ? Math.max(1, petiQty) : totalBottles;
 
-    // Component rates are per INDIVIDUAL BOTTLE (unless specified as per peti)
-    const costPerBottle = comps.reduce((s, c) => {
-      const rate = parseFloat(c.quantity_per_unit || 0) * parseFloat(c.unit_price || 0);
-      return s + (c.unit_type === 'PER_PETI' ? rate / upb : rate);
+    const compSum = comps.reduce((s, c) => {
+      if (!String(c.component_name || '').trim()) return s;
+      return s + (parseFloat(c.quantity_per_unit || 0) * parseFloat(c.unit_price || 0));
     }, 0);
-    const costPerPeti = costPerBottle * upb;
-    const batchProdCost = costPerBottle * totalBottles;
+    const costPerBottle = isPerBox ? (compSum / upb) : compSum;
+    const costPerPeti = isPerBox ? compSum : (compSum * upb);
+    const batchProdCost = isPerBox ? (costPerPeti * petiQty) : (costPerBottle * totalBottles);
 
     const puCharge = parseFloat(perUnitChg || 0);
     const bCharge = parseFloat(batchChg || 0);
-    const effPetiCost = costPerPeti + (puCharge * upb) + (petiQty > 0 ? bCharge / petiQty : 0);
-    const mv = parseFloat(mVal || 0);
-    let sellingPerPeti = effPetiCost;
-    if (mType === 'PERCENT') {
-      if (mv >= 100) sellingPerPeti = effPetiCost * 2;
-      else sellingPerPeti = effPetiCost / (1 - (mv / 100));
-    } else if (mType === 'FLAT_PER_UNIT') {
-      sellingPerPeti = effPetiCost + (mv * upb);
+    const effBasisCost = compSum + puCharge + (denomQty > 0 ? bCharge / denomQty : 0);
+
+    const enteredVal = enteredOverride !== undefined ? enteredOverride : customEnteredPrice;
+    const hasEntered = enteredVal !== '' && enteredVal !== null && !Number.isNaN(parseFloat(enteredVal)) && parseFloat(enteredVal) >= 0;
+
+    let sellingPerBasis = 0;
+    let totalOrderAmt = 0;
+    if (hasEntered) {
+      sellingPerBasis = Math.round(parseFloat(enteredVal) * 100) / 100;
+      const basicTotal = Math.round((sellingPerBasis * (isPerBox ? petiQty : totalBottles)) * 100) / 100;
+      const extraTotal = Math.round(((puCharge * (isPerBox ? petiQty : totalBottles)) + bCharge) * 100) / 100;
+      totalOrderAmt = Math.round((basicTotal + extraTotal) * 100) / 100;
+    } else {
+      const mv = parseFloat(mVal || 0);
+      if (mType === 'PERCENT') {
+        sellingPerBasis = effBasisCost * (1 + (mv / 100));
+      } else if (mType === 'FLAT_PER_UNIT') {
+        sellingPerBasis = effBasisCost + mv;
+      } else {
+        sellingPerBasis = effBasisCost;
+      }
+      sellingPerBasis = Math.round(sellingPerBasis * 100) / 100;
+      totalOrderAmt = Math.round((sellingPerBasis * (isPerBox ? petiQty : totalBottles)) * 100) / 100;
     }
-    const sellingPerUnit = sellingPerPeti / upb;
-    const totalOrderAmt = Math.round(sellingPerUnit * totalBottles * 100) / 100;
+
+    const sellingPerUnit = isPerBox ? Math.round((sellingPerBasis / upb) * 100) / 100 : sellingPerBasis;
+    const sellingPerPeti = isPerBox ? sellingPerBasis : Math.round((sellingPerBasis * upb) * 100) / 100;
     const disc = Math.max(0, parseFloat(customDiscountAmt || 0));
     const taxableAmt = Math.max(0, Math.round((totalOrderAmt - disc) * 100) / 100);
     const effGst = applyGstFlag && gstEnabled ? Number(gstPct || 0) : 0;
@@ -333,6 +356,11 @@ export default function PlantStock() {
     const finalAmt = Math.round((taxableAmt + gstAmt) * 100) / 100;
     const recAmt = parseFloat(receivedAmt || 0);
     return {
+      basis,
+      isPerBox,
+      useBox,
+      hasEntered,
+      enteredRate: hasEntered ? sellingPerBasis : null,
       qty: totalBottles,
       petiQty,
       completePeti,
@@ -341,8 +369,8 @@ export default function PlantStock() {
       unitCompCost: Math.round(costPerBottle * 100) / 100,
       costPerPeti: Math.round(costPerPeti * 100) / 100,
       batchProdCost: Math.round(batchProdCost * 100) / 100,
-      sellingPerUnit: Math.round(sellingPerUnit * 100) / 100,
-      sellingPerPeti: Math.round(sellingPerPeti * 100) / 100,
+      sellingPerUnit,
+      sellingPerPeti,
       totalOrderAmt,
       disc,
       taxableAmt,
@@ -381,8 +409,25 @@ export default function PlantStock() {
         payload.package_name = customPackageName.trim();
         payload.bottle_size = customBottleSize.trim();
         payload.carton_type = customCartonType.trim();
-        payload.units_per_box = parseInt(customUnitsPerBox || 0, 10) || 0;
-        payload.total_boxes = parseInt(customTotalBoxes || 0, 10) || 0;
+        const parsedUpb = customUseBoxPackaging ? (parseInt(customUnitsPerBox || 0, 10) || 0) : 1;
+        const parsedBoxes = customUseBoxPackaging ? (parseInt(customTotalBoxes || 0, 10) || 0) : 0;
+        if (customPricingBasis === 'PER_BOX' && (!customUseBoxPackaging || parsedBoxes <= 0 || parsedUpb <= 0)) {
+          setBatchError('Per Box / Peti pricing requires Total Boxes > 0 and Units per Box > 0.');
+          setIsSubmittingBatch(false);
+          return;
+        }
+        if (customEnteredPrice !== '' && parseFloat(customEnteredPrice) < 0) {
+          setBatchError('Entered price cannot be negative.');
+          setIsSubmittingBatch(false);
+          return;
+        }
+        payload.units_per_box = parsedUpb;
+        payload.total_boxes = parsedBoxes;
+        payload.pricing_basis = customPricingBasis;
+        payload.costing_unit = customPricingBasis === 'PER_BOX' ? 'PETI' : 'UNIT';
+        if (customEnteredPrice !== '' && !Number.isNaN(parseFloat(customEnteredPrice))) {
+          payload.entered_price = parseFloat(customEnteredPrice);
+        }
         if (customRequiredDeliveryDate) payload.required_delivery_date = customRequiredDeliveryDate;
         if (customLinkedOrder.trim()) payload.linked_order = customLinkedOrder.trim();
         payload.bottle_specification = customBottleSpec.trim();
@@ -437,6 +482,9 @@ export default function PlantStock() {
     setCustomCartonType(batch.carton_type || '');
     setCustomUnitsPerBox(String(batch.units_per_box ?? 24));
     setCustomTotalBoxes(String(batch.total_boxes ?? ''));
+    setCustomUseBoxPackaging((batch.total_boxes ?? 0) > 0 || (batch.units_per_box ?? 1) > 1);
+    setCustomPricingBasis(batch.pricing_basis || (batch.costing_unit === 'PETI' ? 'PER_BOX' : 'PER_UNIT'));
+    setCustomEnteredPrice(batch.entered_price !== null && batch.entered_price !== undefined ? String(batch.entered_price) : '');
     setCustomRequiredDeliveryDate(batch.required_delivery_date || '');
     setCustomLinkedOrder(batch.linked_order_code || (batch.linked_order ? String(batch.linked_order) : ''));
     setCustomBottleSpec(batch.bottle_specification || '');
@@ -552,6 +600,11 @@ export default function PlantStock() {
         branding_requirement: customBrandingNotes.trim(),
         special_instructions: customSpecialInstr.trim(),
         custom_workflow_status: customWorkflowStatus,
+        pricing_basis: customPricingBasis,
+        costing_unit: customPricingBasis === 'PER_BOX' ? 'PETI' : 'UNIT',
+        entered_price: customEnteredPrice !== '' && !Number.isNaN(parseFloat(customEnteredPrice)) ? parseFloat(customEnteredPrice) : null,
+        units_per_box: customUseBoxPackaging ? (parseInt(customUnitsPerBox || 24, 10) || 24) : 1,
+        total_boxes: customUseBoxPackaging ? (parseInt(customTotalBoxes || 0, 10) || 0) : 0,
         discount_amount: parseFloat(customDiscountAmt || 0),
         component_costs: customComponents
           .filter((c) => c.component_name.trim())
@@ -1505,42 +1558,119 @@ export default function PlantStock() {
                       <input value={customPackageName} onChange={(e) => setCustomPackageName(e.target.value)} placeholder="e.g. Event 500ml Gold Pack" className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" />
                     </div>
                     <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Total Boxes × Units/Box</label>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          min="0"
-                          placeholder="Boxes"
-                          value={customTotalBoxes}
-                          onChange={(e) => {
-                            const boxes = e.target.value;
-                            setCustomTotalBoxes(boxes);
-                            const bNum = parseInt(boxes || 0, 10);
-                            const uNum = parseInt(customUnitsPerBox || 0, 10);
-                            if (bNum > 0 && uNum > 0) setBatchQuantity(String(bNum * uNum));
-                          }}
-                          className="w-1/2 rounded-lg border border-slate-200 px-2 py-1.5"
-                        />
-                        <span className="text-slate-400">×</span>
-                        <input
-                          type="number"
-                          min="1"
-                          placeholder="Units/Box"
-                          value={customUnitsPerBox}
-                          onChange={(e) => {
-                            const upb = e.target.value;
-                            setCustomUnitsPerBox(upb);
-                            const bNum = parseInt(customTotalBoxes || 0, 10);
-                            const uNum = parseInt(upb || 0, 10);
-                            if (bNum > 0 && uNum > 0) setBatchQuantity(String(bNum * uNum));
-                          }}
-                          className="w-1/2 rounded-lg border border-slate-200 px-2 py-1.5"
-                        />
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block font-semibold text-slate-700">Packaging &amp; Boxes</label>
+                        <label className="flex items-center gap-1 text-[10px] font-semibold text-slate-600 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={!customUseBoxPackaging}
+                            onChange={(e) => {
+                              const unitOnly = e.target.checked;
+                              setCustomUseBoxPackaging(!unitOnly);
+                              if (unitOnly) {
+                                setCustomPricingBasis('PER_UNIT');
+                                setCustomUnitsPerBox('1');
+                                setCustomTotalBoxes('0');
+                              } else {
+                                setCustomUnitsPerBox('24');
+                              }
+                            }}
+                          />
+                          <span>Unit-only (No boxes)</span>
+                        </label>
                       </div>
+                      {customUseBoxPackaging ? (
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min="1"
+                            placeholder="Boxes"
+                            value={customTotalBoxes}
+                            onChange={(e) => {
+                              const boxes = e.target.value;
+                              setCustomTotalBoxes(boxes);
+                              const bNum = parseInt(boxes || 0, 10);
+                              const uNum = parseInt(customUnitsPerBox || 0, 10);
+                              if (bNum > 0 && uNum > 0) setBatchQuantity(String(bNum * uNum));
+                            }}
+                            className="w-1/2 rounded-lg border border-slate-200 px-2 py-1.5"
+                          />
+                          <span className="text-slate-400">×</span>
+                          <input
+                            type="number"
+                            min="1"
+                            placeholder="Units/Box"
+                            value={customUnitsPerBox}
+                            onChange={(e) => {
+                              const upb = e.target.value;
+                              setCustomUnitsPerBox(upb);
+                              const bNum = parseInt(customTotalBoxes || 0, 10);
+                              const uNum = parseInt(upb || 0, 10);
+                              if (bNum > 0 && uNum > 0) setBatchQuantity(String(bNum * uNum));
+                            }}
+                            className="w-1/2 rounded-lg border border-slate-200 px-2 py-1.5"
+                          />
+                        </div>
+                      ) : (
+                        <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600">
+                          Unit-only product ({batchQuantity || 0} units)
+                        </div>
+                      )}
                     </div>
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">Linked Order ID</label>
                       <input value={customLinkedOrder} onChange={(e) => setCustomLinkedOrder(e.target.value)} placeholder="e.g. 1001" className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" />
+                    </div>
+                  </div>
+
+                  {/* Mandatory Pricing Basis Selector & Direct Rate */}
+                  <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 p-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-bold text-indigo-900 mb-1">Pricing Basis *</label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setCustomPricingBasis('PER_UNIT')}
+                          className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold border cursor-pointer ${
+                            customPricingBasis === 'PER_UNIT'
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'bg-white text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          Per Bottle / Unit
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!customUseBoxPackaging}
+                          onClick={() => setCustomPricingBasis('PER_BOX')}
+                          className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold border cursor-pointer disabled:opacity-40 ${
+                            customPricingBasis === 'PER_BOX'
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'bg-white text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          Per Box / Peti
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-indigo-900 mb-1">
+                        {customPricingBasis === 'PER_BOX'
+                          ? 'Selling / Quotation Price per Box (₹)'
+                          : 'Selling / Quotation Price per Bottle (₹)'}
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={customEnteredPrice}
+                        onChange={(e) => setCustomEnteredPrice(e.target.value)}
+                        placeholder={customPricingBasis === 'PER_BOX' ? 'e.g. 92 or 2208 per box (optional)' : 'e.g. 92 or 5 per unit (optional)'}
+                        className="w-full rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-semibold"
+                      />
+                      <span className="block text-[10px] text-slate-500 mt-0.5">
+                        Leave blank to calculate from components + margin below.
+                      </span>
                     </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1687,19 +1817,28 @@ export default function PlantStock() {
                       </strong>
                     </div>
                     <div className="flex justify-between">
-                      <span>Component Cost / Bottle:</span>
-                      <strong>₹{live.unitCompCost.toFixed(2)} / bottle</strong>
+                      <span>Pricing Basis:</span>
+                      <strong className="text-indigo-700">
+                        {live.isPerBox ? 'Per Box / Peti' : 'Per Bottle / Unit'}
+                        {live.hasEntered ? ` (Entered ₹${live.enteredRate?.toFixed(2)} / ${live.isPerBox ? 'box' : 'unit'})` : ' (Component Cost + Margin)'}
+                      </strong>
                     </div>
                     <div className="flex justify-between">
-                      <span>Component Cost / Peti ({live.upb} Bottles):</span>
-                      <strong>₹{live.costPerPeti.toFixed(2)} / Peti (Total Direct Cost: ₹{live.batchProdCost.toLocaleString('en-IN')})</strong>
+                      <span>{live.isPerBox ? 'Cost / Box (Material):' : 'Cost / Bottle (Material):'}</span>
+                      <strong>
+                        {live.isPerBox
+                          ? `₹${live.costPerPeti.toFixed(2)} / Box (₹${live.unitCompCost.toFixed(2)} / bottle)`
+                          : `₹${live.unitCompCost.toFixed(2)} / bottle (₹${live.costPerPeti.toFixed(2)} / Box)`}
+                      </strong>
                     </div>
                     <div className="flex justify-between">
-                      <span>Selling Price / Peti:</span>
-                      <strong>₹{live.sellingPerPeti.toFixed(2)} / Peti (₹{live.sellingPerUnit.toFixed(2)} / bottle)</strong>
+                      <span>Selling / Quotation Rate:</span>
+                      <strong>₹{live.sellingPerPeti.toFixed(2)} / Box • ₹{live.sellingPerUnit.toFixed(2)} / Bottle</strong>
                     </div>
                     <div className="flex justify-between">
-                      <span>Subtotal ({live.petiQty.toFixed(2)} Peti × ₹{live.sellingPerPeti.toFixed(2)}) − Discount (₹{live.disc.toFixed(2)}):</span>
+                      <span>
+                        Subtotal ({live.isPerBox ? `${live.petiQty} Box × ₹${live.sellingPerPeti.toFixed(2)}` : `${live.qty} Units × ₹${live.sellingPerUnit.toFixed(2)}`}) − Discount (₹{live.disc.toFixed(2)}):
+                      </span>
                       <strong>₹{live.taxableAmt.toFixed(2)} + GST ₹{live.gstAmt.toFixed(2)} ({live.effGst}%)</strong>
                     </div>
                     <div className="flex justify-between font-bold text-indigo-800 border-t border-slate-200 pt-1">
@@ -1856,6 +1995,53 @@ export default function PlantStock() {
                     <button type="button" onClick={() => setCustomComponents(customComponents.filter((_, i) => i !== idx))} className="col-span-1 text-rose-600 font-bold">✕</button>
                   </div>
                 ))}
+              </div>
+
+              <div className="rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-indigo-900 mb-1">Pricing Basis *</label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setCustomPricingBasis('PER_UNIT')}
+                      className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold border cursor-pointer ${
+                        customPricingBasis === 'PER_UNIT'
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-white text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      Per Bottle / Unit
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!customUseBoxPackaging}
+                      onClick={() => setCustomPricingBasis('PER_BOX')}
+                      className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold border cursor-pointer disabled:opacity-40 ${
+                        customPricingBasis === 'PER_BOX'
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-white text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      Per Box / Peti
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-indigo-900 mb-1">
+                    {customPricingBasis === 'PER_BOX'
+                      ? 'Selling / Quotation Price per Box (₹)'
+                      : 'Selling / Quotation Price per Bottle (₹)'}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={customEnteredPrice}
+                    onChange={(e) => setCustomEnteredPrice(e.target.value)}
+                    placeholder={customPricingBasis === 'PER_BOX' ? 'e.g. 92 per box' : 'e.g. 92 per unit'}
+                    className="w-full rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-semibold"
+                  />
+                </div>
               </div>
 
               <div className="grid grid-cols-4 gap-2">

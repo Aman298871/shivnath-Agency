@@ -242,6 +242,12 @@ class QuotationListCreateView(APIView):
 
         quotation = serializer.save()
         quotation.recalculate_with_gst(force=True)
+        snap = dict(quotation.financial_snapshot or {})
+        for snap_key in ('lead_id', 'lead_source', 'client_name', 'client_phone', 'client_email'):
+            val = request.data.get(snap_key)
+            if val not in (None, ''):
+                snap[snap_key] = val
+        quotation.financial_snapshot = snap
         quotation.status_history.append({
             "action": "created",
             "status": quotation.status,
@@ -249,7 +255,7 @@ class QuotationListCreateView(APIView):
             "timestamp": timezone.now().isoformat(),
             "user": request.user.username,
         })
-        quotation.save(update_fields=['status_history'])
+        quotation.save(update_fields=['financial_snapshot', 'status_history'])
 
         # Notify franchise via system event and FCM push
         if quotation.franchise and quotation.status == 'published':
@@ -1162,6 +1168,15 @@ class QuotationConvertToOrderView(APIView):
             grand_total = Decimal(str(quotation.final_amount or (taxable + tax_amt)))
             advance_paid = Decimal(str(snap.get('advance_paid') or 0))
 
+            valid_sources = {k for k, _ in Order.ORDER_SOURCE_CHOICES}
+            requested_source = str(request.data.get('order_source') or snap.get('order_source') or '').strip().upper()
+            if requested_source in valid_sources:
+                resolved_order_source = requested_source
+            elif str(snap.get('lead_source', '')).strip().upper() == 'WEBSITE':
+                resolved_order_source = 'WEBSITE'
+            else:
+                resolved_order_source = 'DIRECT_COMPANY'
+
             order = Order.objects.create(
                 created_by=quotation.franchise.user if (quotation.franchise and quotation.franchise.user) else request.user,
                 serving_franchise=quotation.franchise,
@@ -1173,7 +1188,7 @@ class QuotationConvertToOrderView(APIView):
                 grand_total=grand_total,
                 status='plant_approval',
                 payment_status='partial' if 0 < advance_paid < grand_total else ('paid' if advance_paid >= grand_total and grand_total > 0 else 'pending'),
-                order_source='DIRECT_COMPANY',
+                order_source=resolved_order_source,
             )
 
             if quotation.product:
@@ -1197,6 +1212,65 @@ class QuotationConvertToOrderView(APIView):
             quotation.save(update_fields=['status', 'accepted_at', 'accepted_by', 'financial_snapshot', 'updated_at'])
 
             ProductionBatch.objects.filter(linked_quotation=quotation, linked_order__isnull=True).update(linked_order=order)
+
+            lead_id = snap.get('lead_id')
+            if lead_id:
+                try:
+                    from leads.models import Lead, LeadActivity
+                    linked_lead = Lead.objects.filter(pk=lead_id).first()
+                    if linked_lead:
+                        if linked_lead.status != 'CONVERTED':
+                            linked_lead.status = 'CONVERTED'
+                            linked_lead.save(update_fields=['status', 'updated_at'])
+                        LeadActivity.objects.create(
+                            lead=linked_lead,
+                            activity_type='status_change',
+                            title=f'Quotation {quotation.quotation_number} Converted to Order {order.order_code}',
+                            description=f'Order {order.order_code} created with source {order.order_source}, grand total Rs {order.grand_total}.',
+                            created_by=request.user,
+                        )
+                except Exception:
+                    pass
+
+            def _notify_converted_order():
+                try:
+                    from accounts.fcm_services import notify_order_created
+                    notify_order_created(order)
+                except Exception:
+                    pass
+                try:
+                    from accounts.models import publish_system_event
+                    items_payload = [
+                        {
+                            'product_name': it.product_name or it.size or 'Water Bottle',
+                            'quantity': it.quantity,
+                        }
+                        for it in order.items.all()
+                    ]
+                    publish_system_event(
+                        event_type='order.created',
+                        payload={
+                            'order_id': order.id,
+                            'id': order.id,
+                            'order_code': order.order_code,
+                            'order_source': order.order_source,
+                            'customer_name': order.client_name or client_name,
+                            'customer_phone': order.phone or '',
+                            'grand_total': str(order.grand_total or order.amount or '0.00'),
+                            'items_count': order.items_count or total_qty,
+                            'items': items_payload,
+                            'status': order.status,
+                            'payment_status': order.payment_status,
+                            'created_at': order.created_at.isoformat() if order.created_at else timezone.now().isoformat(),
+                        },
+                        target_scope='global',
+                        franchise_id=order.serving_franchise_id,
+                    )
+                except Exception:
+                    pass
+
+            from django.db import transaction as db_tx
+            db_tx.on_commit(_notify_converted_order)
 
             return Response({
                 'success': True,

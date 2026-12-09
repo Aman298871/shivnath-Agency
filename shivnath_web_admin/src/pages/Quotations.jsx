@@ -33,6 +33,8 @@ export default function Quotations() {
   const [discountPercent, setDiscountPercent] = useState('0');
   const [additionalCharges, setAdditionalCharges] = useState('0');
   const [placeOfSupply, setPlaceOfSupply] = useState('');
+  const [linkedLeadId, setLinkedLeadId] = useState(null);
+  const [linkedLeadSource, setLinkedLeadSource] = useState('');
   const [createPdfFile, setCreatePdfFile] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
@@ -102,6 +104,17 @@ export default function Quotations() {
 
   useEffect(() => {
     fetchQuotations();
+    const params = new URLSearchParams(window.location.search);
+    const lid = params.get('lead_id');
+    if (lid) {
+      setLinkedLeadId(lid);
+      setLinkedLeadSource(params.get('source') || 'WEBSITE');
+      setCustomerName(params.get('name') || '');
+      setCustomerPhone(params.get('phone') || '');
+      setCustomerEmail(params.get('email') || '');
+      setDeliveryAddress(params.get('city') || '');
+      setIsCreateModalOpen(true);
+    }
   }, []);
 
   const handleProductChange = (index, prodId) => {
@@ -199,6 +212,11 @@ export default function Quotations() {
       formData.append('notes', notes.trim());
       formData.append('applicable_terms', deliveryAddress.trim() || 'Standard delivery, purity warranty, and franchise terms apply.');
       formData.append('status', quotationStatus);
+      if (linkedLeadId) formData.append('lead_id', linkedLeadId);
+      if (linkedLeadSource) formData.append('lead_source', linkedLeadSource);
+      if (customerName.trim()) formData.append('client_name', customerName.trim());
+      if (customerPhone.trim()) formData.append('client_phone', customerPhone.trim());
+      if (customerEmail.trim()) formData.append('client_email', customerEmail.trim());
       if (createPdfFile) {
         formData.append('pdf_file', createPdfFile);
       }

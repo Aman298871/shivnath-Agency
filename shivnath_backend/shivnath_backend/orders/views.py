@@ -174,6 +174,9 @@ class OrderListCreateView(APIView):
             order_source = 'FRANCHISE'
             serving_franchise = creator_fp
             registered_franchise = creator_fp
+        elif order_source_raw == 'WEBSITE':
+            order_source = 'WEBSITE'
+            serving_franchise = None
         elif order_source_raw in DIRECT_SOURCES or (creator and (creator.is_staff or creator.is_superuser) and not serving_franchise_id):
             order_source = 'DIRECT_COMPANY'
             serving_franchise = None
@@ -750,17 +753,28 @@ class OrderListCreateView(APIView):
 
                 try:
                     from accounts.models import publish_system_event
+                    items_payload = [
+                        {
+                            'product_name': getattr(it, 'product_name', '') or getattr(it, 'size', '') or 'Water Bottle',
+                            'quantity': it.quantity,
+                        }
+                        for it in order.items.all()
+                    ]
                     publish_system_event(
                         event_type='order.created',
                         payload={
                             'order_id': order.id,
+                            'id': order.id,
                             'order_code': getattr(order, 'order_code', str(order.id)),
-                            'customer_name': (creator.get_full_name() or creator.username) if creator else 'Guest',
+                            'order_source': getattr(order, 'order_source', 'DIRECT_COMPANY'),
+                            'customer_name': getattr(order, 'client_name', '') or ((creator.get_full_name() or creator.username) if creator else 'Guest'),
+                            'customer_phone': getattr(order, 'phone', '') or (getattr(getattr(creator, 'profile', None), 'phone', '') if creator else ''),
                             'customer_id': creator.id if creator else None,
                             'franchise_id': getattr(serving_franchise, 'id', None),
                             'franchise_name': getattr(serving_franchise, 'business_name', '') if serving_franchise else '',
                             'grand_total': str(getattr(order, 'grand_total', None) or getattr(order, 'amount', '0.00')),
                             'items_count': getattr(order, 'items_count', 1),
+                            'items': items_payload,
                             'status': getattr(order, 'status', 'order_placement'),
                             'payment_status': getattr(order, 'payment_status', 'pending'),
                             'created_at': order.created_at.isoformat() if hasattr(order, 'created_at') and order.created_at else timezone.now().isoformat()
@@ -3265,5 +3279,146 @@ class CustomerCustomOrderCreateAPIView(APIView):
             ),
             'order': OrderSerializer(order).data,
         }, status=status.HTTP_201_CREATED)
+
+
+class PublicWebsiteOrderView(APIView):
+    """
+    Public endpoint for orders placed from https://shivnathagencies.com.
+    Saves Order with order_source='WEBSITE' and status='order_placement' (never auto-confirmed,
+    never deducts stock automatically) using authoritative backend product prices.
+    """
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        import secrets
+        from products.models import Product
+
+        customer_name = str(request.data.get('customer_name') or request.data.get('name') or '').strip()
+        customer_phone = str(request.data.get('customer_phone') or request.data.get('phone') or request.data.get('mobile') or '').strip()
+        delivery_address = str(request.data.get('delivery_address') or request.data.get('address') or '').strip()
+        city = str(request.data.get('city') or '').strip()
+        notes = str(request.data.get('notes') or '').strip()
+        idemp_key = str(request.data.get('idempotency_key') or '').strip()
+        raw_items = request.data.get('items')
+
+        if not customer_name:
+            return Response({'success': False, 'message': 'Customer name is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        digits = ''.join(ch for ch in customer_phone if ch.isdigit())
+        if len(digits) < 10:
+            return Response({'success': False, 'message': 'A valid 10-digit mobile number is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not isinstance(raw_items, list) or len(raw_items) == 0:
+            return Response({'success': False, 'message': 'At least one product item is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if idemp_key:
+            existing = Order.objects.filter(idempotency_key=idemp_key).first()
+            if existing:
+                return Response({
+                    'success': True,
+                    'duplicate': True,
+                    'order_id': existing.id,
+                    'order_code': existing.order_code,
+                    'order': OrderSerializer(existing).data,
+                }, status=status.HTTP_200_OK)
+
+        resolved_items = []
+        total_amount = Decimal('0.00')
+        total_qty = 0
+        for entry in raw_items:
+            if not isinstance(entry, dict):
+                return Response({'success': False, 'message': 'Invalid item format.'}, status=status.HTTP_400_BAD_REQUEST)
+            prod_id = entry.get('product_id') or entry.get('id')
+            try:
+                qty = int(entry.get('quantity') or 0)
+            except (TypeError, ValueError):
+                qty = 0
+            if not prod_id or qty <= 0:
+                return Response({'success': False, 'message': 'Each item requires a valid product_id and positive quantity.'}, status=status.HTTP_400_BAD_REQUEST)
+            prod = Product.objects.filter(pk=prod_id, status='Active').first()
+            if not prod:
+                return Response({'success': False, 'message': f'Product {prod_id} not found or inactive.'}, status=status.HTTP_400_BAD_REQUEST)
+            unit_price = Decimal(str(prod.price or 0))
+            line_total = (unit_price * Decimal(qty)).quantize(Decimal('0.01'))
+            total_amount += line_total
+            total_qty += qty
+            resolved_items.append((prod, qty, unit_price, line_total))
+
+        with transaction.atomic():
+            order = Order.objects.create(
+                client_name=customer_name,
+                franchise_name='Shivnath Agencies (Website)',
+                city=city,
+                delivery_address=delivery_address,
+                branding_requirement=notes,
+                custom_config_json={
+                    'customer_phone': customer_phone,
+                    'notes': notes,
+                    'source': 'WEBSITE',
+                },
+                items_count=total_qty,
+                amount=total_amount,
+                tax_amount=Decimal('0.00'),
+                grand_total=total_amount,
+                status='order_placement',
+                payment_mode='COD',
+                payment_status='pending',
+                order_source='WEBSITE',
+                qr_token=f"WW-WEB-{secrets.token_hex(8).upper()}",
+                idempotency_key=idemp_key or None,
+            )
+            items_payload = []
+            for prod, qty, unit_price, line_total in resolved_items:
+                OrderItem.objects.create(
+                    order=order,
+                    product=prod,
+                    product_name=prod.name,
+                    size=prod.size or '',
+                    quantity=qty,
+                    unit_price=unit_price,
+                    total_price=line_total,
+                )
+                items_payload.append({'product_name': prod.name, 'quantity': qty})
+
+            def _notify_website_order():
+                try:
+                    from accounts.fcm_services import notify_order_created
+                    notify_order_created(order)
+                except Exception as notif_err:
+                    logger.error("FCM: Website order notification error: %s", notif_err, exc_info=True)
+                try:
+                    from accounts.models import publish_system_event
+                    publish_system_event(
+                        event_type='order.created',
+                        payload={
+                            'order_id': order.id,
+                            'id': order.id,
+                            'order_code': order.order_code,
+                            'order_source': 'WEBSITE',
+                            'customer_name': order.client_name,
+                            'customer_phone': customer_phone,
+                            'grand_total': str(order.grand_total),
+                            'items_count': order.items_count,
+                            'items': items_payload,
+                            'status': order.status,
+                            'payment_status': order.payment_status,
+                            'created_at': order.created_at.isoformat() if order.created_at else timezone.now().isoformat(),
+                        },
+                        target_scope='global',
+                    )
+                except Exception as pse_err:
+                    logger.warning("Failed to publish website order.created event: %s", pse_err)
+
+            transaction.on_commit(_notify_website_order)
+
+        return Response({
+            'success': True,
+            'order_id': order.id,
+            'order_code': order.order_code,
+            'order_source': 'WEBSITE',
+            'status': order.status,
+            'message': f'Website order #{order.order_code} received and awaiting admin review.',
+            'order': OrderSerializer(order).data,
+        }, status=status.HTTP_201_CREATED)
+
 
 

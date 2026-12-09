@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import '../../../core/repositories/app_repositories.dart';
 import '../../../models/product_model.dart';
 import '../../../core/widgets/cancel_order_dialog.dart';
+import '../../../core/widgets/app_toast.dart';
+import '../../../core/utils/safe_parse.dart';
+import 'custom_batch_pricing.dart';
 import 'dealer_stock_request_fulfillment_screen.dart';
 
 /// Central Plant Inventory & Production Batch Operations Screen
@@ -915,13 +918,15 @@ class _CentralPlantInventoryScreenState
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            'STOCK INVENTORY BREAKDOWN ($uom)',
-                            style: const TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF64748B),
-                              letterSpacing: 0.5,
+                          Expanded(
+                            child: Text(
+                              'STOCK INVENTORY BREAKDOWN ($uom)',
+                              style: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF64748B),
+                                letterSpacing: 0.5,
+                              ),
                             ),
                           ),
                           Text(
@@ -1161,9 +1166,11 @@ class _CentralPlantInventoryScreenState
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text(
-              'Raw Materials Inventory',
-              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+            const Expanded(
+              child: Text(
+                'Raw Materials Inventory',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+              ),
             ),
             ElevatedButton.icon(
               style: ElevatedButton.styleFrom(
@@ -1791,6 +1798,19 @@ class _CentralPlantInventoryScreenState
     final printCtrl = TextEditingController(text: prefillPrint ?? '');
     final brandingCtrl = TextEditingController(text: prefillBranding ?? '');
     final clientContactCtrl = TextEditingController();
+    final clientEmailCtrl = TextEditingController();
+    final packageNameCtrl = TextEditingController();
+    final bottleSizeCtrl = TextEditingController();
+    final cartonTypeCtrl = TextEditingController(text: 'Peti / Box');
+    final requiredDeliveryDateCtrl = TextEditingController();
+    final int initialUpb = (selectedProduct?.unitsPerCase ?? 24) > 0 ? (selectedProduct?.unitsPerCase ?? 24) : 24;
+    bool useBoxPackaging = initialUpb > 1;
+    final unitsPerBoxCtrl = TextEditingController(text: initialUpb.toString());
+    final int initialQty = prefillQuantity ?? (initialUpb * 10);
+    qtyCtrl.text = initialQty.toString();
+    final totalBoxesCtrl = TextEditingController(
+      text: (useBoxPackaging && initialUpb > 0) ? (initialQty ~/ initialUpb).toString() : '0',
+    );
     final bottleSpecCtrl = TextEditingController();
     final capSpecCtrl = TextEditingController();
     final packagingCtrl = TextEditingController();
@@ -1800,10 +1820,12 @@ class _CentralPlantInventoryScreenState
     final discountCtrl = TextEditingController(text: '0');
     final marginValCtrl = TextEditingController(text: '15');
     final amountReceivedCtrl = TextEditingController(text: '0');
+    final enteredPriceCtrl = TextEditingController();
     bool isCustomOrder = (prefillClientName != null && prefillClientName.isNotEmpty) ||
         (prefillLabel != null && prefillLabel.isNotEmpty);
     String customWorkflowStatus = 'PRODUCTION_COMPLETED';
     String customMarginType = 'PERCENT';
+    String customPricingBasis = useBoxPackaging ? 'PER_BOX' : 'PER_UNIT';
     bool customApplyGst = true;
     final List<Map<String, TextEditingController>> customCompCtrls = [
       {'name': TextEditingController(text: 'Bottle'), 'qty': TextEditingController(text: '1'), 'price': TextEditingController(text: '8.00')},
@@ -2001,6 +2023,7 @@ class _CentralPlantInventoryScreenState
                               value: p,
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
                                   Text(
@@ -2045,6 +2068,16 @@ class _CentralPlantInventoryScreenState
                             selectedProduct = val;
                             shelfDaysCtrl.text = val.shelfLifeDays.toString();
                             batchNumCtrl.text = generateBatchNumber(val);
+                            final upb = val.unitsPerCase > 0 ? val.unitsPerCase : 1;
+                            useBoxPackaging = upb > 1;
+                            unitsPerBoxCtrl.text = upb.toString();
+                            if (useBoxPackaging) {
+                              final boxes = int.tryParse(totalBoxesCtrl.text.trim()) ?? 10;
+                              totalBoxesCtrl.text = (boxes > 0 ? boxes : 10).toString();
+                              qtyCtrl.text = ((boxes > 0 ? boxes : 10) * upb).toString();
+                            } else {
+                              totalBoxesCtrl.text = '0';
+                            }
                           });
                           fetchBOM(val);
                         }
@@ -2220,20 +2253,123 @@ class _CentralPlantInventoryScreenState
                       const SizedBox(height: 12),
                     ],
 
-                    // Production Quantity & Batch Details
-                    TextField(
-                      controller: qtyCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: InputDecoration(
-                        labelText: 'Quantity to Produce (Units) *',
-                        hintText: 'e.g. 5000',
-                        border: const OutlineInputBorder(),
-                        suffixIcon: IconButton(
-                          icon: const Icon(Icons.calculate_outlined),
-                          onPressed: () => setDlgState(() {}),
-                        ),
+                    // Section 2: Packaging, Boxes & Quantity
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
                       ),
-                      onChanged: (_) => setDlgState(() {}),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Expanded(
+                                child: Text(
+                                  'Packaging, Boxes & Quantity',
+                                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFF0F172A)),
+                                ),
+                              ),
+                              Switch.adaptive(
+                                value: useBoxPackaging,
+                                onChanged: (v) {
+                                  setDlgState(() {
+                                    useBoxPackaging = v;
+                                    if (!v) {
+                                      unitsPerBoxCtrl.text = '1';
+                                      totalBoxesCtrl.text = '0';
+                                    } else {
+                                      final upb = (selectedProduct?.unitsPerCase ?? 24) > 1
+                                          ? selectedProduct!.unitsPerCase
+                                          : 24;
+                                      unitsPerBoxCtrl.text = upb.toString();
+                                      final boxes = int.tryParse(totalBoxesCtrl.text.trim()) ?? 0;
+                                      final resolvedBoxes = boxes > 0 ? boxes : 10;
+                                      totalBoxesCtrl.text = resolvedBoxes.toString();
+                                      qtyCtrl.text = (resolvedBoxes * upb).toString();
+                                    }
+                                  });
+                                },
+                              ),
+                              Text(useBoxPackaging ? 'Box/Peti' : 'Unit-Only', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                            ],
+                          ),
+                          if (useBoxPackaging) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: totalBoxesCtrl,
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Total Boxes / Peti *',
+                                      border: OutlineInputBorder(),
+                                      isDense: true,
+                                    ),
+                                    onChanged: (val) {
+                                      final boxes = int.tryParse(val.trim()) ?? 0;
+                                      final upb = int.tryParse(unitsPerBoxCtrl.text.trim()) ?? 1;
+                                      if (boxes > 0 && upb > 0) {
+                                        qtyCtrl.text = (boxes * upb).toString();
+                                      }
+                                      setDlgState(() {});
+                                    },
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TextField(
+                                    controller: unitsPerBoxCtrl,
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Units / Box *',
+                                      border: OutlineInputBorder(),
+                                      isDense: true,
+                                    ),
+                                    onChanged: (val) {
+                                      final upb = int.tryParse(val.trim()) ?? 0;
+                                      final boxes = int.tryParse(totalBoxesCtrl.text.trim()) ?? 0;
+                                      if (boxes > 0 && upb > 0) {
+                                        qtyCtrl.text = (boxes * upb).toString();
+                                      }
+                                      setDlgState(() {});
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: qtyCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: InputDecoration(
+                              labelText: 'Total Units to Produce *',
+                              hintText: 'e.g. 240',
+                              border: const OutlineInputBorder(),
+                              isDense: true,
+                              helperText: useBoxPackaging
+                                  ? '${int.tryParse(totalBoxesCtrl.text.trim()) ?? 0} Boxes × ${int.tryParse(unitsPerBoxCtrl.text.trim()) ?? 1} Units/Box = ${int.tryParse(qtyCtrl.text.trim()) ?? 0} Units'
+                                  : 'Unit-only product (no boxes required)',
+                              suffixIcon: IconButton(
+                                icon: const Icon(Icons.calculate_outlined),
+                                onPressed: () => setDlgState(() {}),
+                              ),
+                            ),
+                            onChanged: (val) {
+                              final units = int.tryParse(val.trim()) ?? 0;
+                              final upb = int.tryParse(unitsPerBoxCtrl.text.trim()) ?? 1;
+                              if (useBoxPackaging && upb > 0 && units >= 0) {
+                                totalBoxesCtrl.text = (units ~/ upb).toString();
+                              }
+                              setDlgState(() {});
+                            },
+                          ),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 12),
 
@@ -2421,12 +2557,79 @@ class _CentralPlantInventoryScreenState
                     TextField(
                       controller: clientContactCtrl,
                       decoration: const InputDecoration(
-                        labelText: 'Customer Contact / Reference',
-                        hintText: 'Phone or Email',
+                        labelText: 'Customer Contact / Phone',
+                        hintText: 'e.g. 9876543210',
                         border: OutlineInputBorder(),
                       ),
                     ),
                     const SizedBox(height: 12),
+                    if (isCustomOrder) ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: clientEmailCtrl,
+                              keyboardType: TextInputType.emailAddress,
+                              decoration: const InputDecoration(
+                                labelText: 'Client Email',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: TextField(
+                              controller: packageNameCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'Package Name',
+                                hintText: 'e.g. Custom Branded 1L',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: bottleSizeCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'Bottle Size',
+                                hintText: 'e.g. 500ml / 1L',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: TextField(
+                              controller: cartonTypeCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'Carton / Packaging Type',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: requiredDeliveryDateCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Required Delivery Date (YYYY-MM-DD)',
+                          hintText: 'Optional',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     TextField(
                       controller: bottleSpecCtrl,
                       decoration: const InputDecoration(
@@ -2476,21 +2679,22 @@ class _CentralPlantInventoryScreenState
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
                       value: customWorkflowStatus,
+                      isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Custom Production Workflow Status',
                         border: OutlineInputBorder(),
                         isDense: true,
                       ),
                       items: const [
-                        DropdownMenuItem(value: 'DRAFT', child: Text('Draft')),
-                        DropdownMenuItem(value: 'AWAITING_CUSTOMER_CONFIRMATION', child: Text('Awaiting Customer Confirmation')),
-                        DropdownMenuItem(value: 'APPROVED', child: Text('Approved')),
-                        DropdownMenuItem(value: 'PRODUCTION_PENDING', child: Text('Production Pending')),
-                        DropdownMenuItem(value: 'PRODUCTION_IN_PROGRESS', child: Text('Production In Progress')),
-                        DropdownMenuItem(value: 'PRODUCTION_COMPLETED', child: Text('Production Completed')),
-                        DropdownMenuItem(value: 'READY_FOR_DISPATCH', child: Text('Ready for Dispatch')),
-                        DropdownMenuItem(value: 'DISPATCHED', child: Text('Dispatched')),
-                        DropdownMenuItem(value: 'DELIVERED', child: Text('Delivered')),
+                        DropdownMenuItem(value: 'DRAFT', child: Text('Draft', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'AWAITING_CUSTOMER_CONFIRMATION', child: Text('Awaiting Customer Confirmation', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'APPROVED', child: Text('Approved', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'PRODUCTION_PENDING', child: Text('Production Pending', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'PRODUCTION_IN_PROGRESS', child: Text('Production In Progress', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'PRODUCTION_COMPLETED', child: Text('Production Completed', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'READY_FOR_DISPATCH', child: Text('Ready for Dispatch', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'DISPATCHED', child: Text('Dispatched', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'DELIVERED', child: Text('Delivered', overflow: TextOverflow.ellipsis)),
                         DropdownMenuItem(value: 'ON_HOLD', child: Text('On Hold')),
                         DropdownMenuItem(value: 'CANCELLED', child: Text('Cancelled')),
                       ],
@@ -2572,18 +2776,40 @@ class _CentralPlantInventoryScreenState
                         children: [
                           Expanded(
                             child: TextField(
-                              controller: batchChargeCtrl,
+                              controller: perUnitChargeCtrl,
                               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                              decoration: const InputDecoration(labelText: 'Batch Extra (₹)', border: OutlineInputBorder(), isDense: true),
+                              decoration: const InputDecoration(labelText: 'Per-Unit Extra (₹)', border: OutlineInputBorder(), isDense: true),
                               onChanged: (_) => setDlgState(() {}),
                             ),
                           ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: TextField(
+                              controller: batchChargeCtrl,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              decoration: const InputDecoration(labelText: 'Batch Extra (₹)', border: OutlineInputBorder(), isDense: true),
+                              onChanged: (_) => setDlgState(() {}),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
                               controller: discountCtrl,
                               keyboardType: const TextInputType.numberWithOptions(decimal: true),
                               decoration: const InputDecoration(labelText: 'Discount (₹)', border: OutlineInputBorder(), isDense: true),
+                              onChanged: (_) => setDlgState(() {}),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: TextField(
+                              controller: amountReceivedCtrl,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              decoration: const InputDecoration(labelText: 'Amount Received (₹)', border: OutlineInputBorder(), isDense: true),
                               onChanged: (_) => setDlgState(() {}),
                             ),
                           ),
@@ -2595,11 +2821,12 @@ class _CentralPlantInventoryScreenState
                           Expanded(
                             child: DropdownButtonFormField<String>(
                               value: customMarginType,
+                              isExpanded: true,
                               decoration: const InputDecoration(labelText: 'Margin Type', border: OutlineInputBorder(), isDense: true),
                               items: const [
-                                DropdownMenuItem(value: 'PERCENT', child: Text('Percent %')),
-                                DropdownMenuItem(value: 'FLAT_PER_UNIT', child: Text('Flat ₹/u')),
-                                DropdownMenuItem(value: 'NONE', child: Text('None')),
+                                DropdownMenuItem(value: 'PERCENT', child: Text('Percent %', overflow: TextOverflow.ellipsis)),
+                                DropdownMenuItem(value: 'FLAT_PER_UNIT', child: Text('Flat ₹/u', overflow: TextOverflow.ellipsis)),
+                                DropdownMenuItem(value: 'NONE', child: Text('None', overflow: TextOverflow.ellipsis)),
                               ],
                               onChanged: (v) => setDlgState(() => customMarginType = v ?? 'PERCENT'),
                             ),
@@ -2616,31 +2843,101 @@ class _CentralPlantInventoryScreenState
                         ],
                       ),
                       const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEEF2FF),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFC7D2FE)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Pricing Basis *',
+                              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFF312E81)),
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: ChoiceChip(
+                                    label: const Text('Per Bottle / Unit', style: TextStyle(fontSize: 11)),
+                                    selected: customPricingBasis == 'PER_UNIT',
+                                    onSelected: (_) => setDlgState(() => customPricingBasis = 'PER_UNIT'),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: ChoiceChip(
+                                    label: const Text('Per Box / Peti', style: TextStyle(fontSize: 11)),
+                                    selected: customPricingBasis == 'PER_BOX',
+                                    onSelected: useBoxPackaging
+                                        ? (_) => setDlgState(() => customPricingBasis = 'PER_BOX')
+                                        : null,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            TextField(
+                              controller: enteredPriceCtrl,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              decoration: InputDecoration(
+                                labelText: customPricingBasis == 'PER_BOX'
+                                    ? 'Selling / Quotation Price per Box (₹)'
+                                    : 'Selling / Quotation Price per Bottle (₹)',
+                                hintText: 'Optional: leave blank to use components + margin',
+                                border: const OutlineInputBorder(),
+                                isDense: true,
+                                fillColor: Colors.white,
+                                filled: true,
+                              ),
+                              onChanged: (_) => setDlgState(() {}),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
                       CheckboxListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('Apply Centralized GST', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                        title: const Text('Apply Centralized GST (18%)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                         value: customApplyGst,
                         onChanged: (v) => setDlgState(() => customApplyGst = v ?? true),
                       ),
                       Builder(
                         builder: (_) {
-                          final q = double.tryParse(qtyCtrl.text.trim()) ?? 0;
-                          double unitComp = 0;
-                          for (final c in customCompCtrls) {
-                            final qp = double.tryParse(c['qty']!.text.trim()) ?? 0;
-                            final up = double.tryParse(c['price']!.text.trim()) ?? 0;
-                            unitComp += qp * up;
-                          }
-                          final bChg = double.tryParse(batchChargeCtrl.text.trim()) ?? 0;
-                          final effUnit = unitComp + (q > 0 ? bChg / q : 0);
-                          final mv = double.tryParse(marginValCtrl.text.trim()) ?? 0;
-                          final sellUnit = customMarginType == 'PERCENT'
-                              ? effUnit * (1 + mv / 100)
-                              : (customMarginType == 'FLAT_PER_UNIT' ? effUnit + mv : effUnit);
-                          final disc = double.tryParse(discountCtrl.text.trim()) ?? 0;
-                          final taxable = ((sellUnit * q) - disc).clamp(0, double.infinity);
-                          final gstAmt = customApplyGst ? taxable * 0.18 : 0.0;
-                          final finalAmt = taxable + gstAmt;
+                          final q = int.tryParse(qtyCtrl.text.trim()) ?? 0;
+                          final upb = useBoxPackaging ? (int.tryParse(unitsPerBoxCtrl.text.trim()) ?? 1) : 1;
+                          final boxes = useBoxPackaging ? (int.tryParse(totalBoxesCtrl.text.trim()) ?? 0) : 0;
+                          final enteredParsed = enteredPriceCtrl.text.trim().isNotEmpty
+                              ? double.tryParse(enteredPriceCtrl.text.trim())
+                              : null;
+                          final comps = customCompCtrls
+                              .map((c) => CustomComponentCost(
+                                    name: c['name']!.text.trim(),
+                                    quantityPerUnit: SafeParse.toDouble(c['qty']!.text),
+                                    unitPrice: SafeParse.toDouble(c['price']!.text),
+                                  ))
+                              .toList();
+                          final summary = CustomBatchPricingCalculator.calculate(
+                            CustomBatchPricingInput(
+                              totalUnits: q,
+                              totalBoxes: boxes,
+                              unitsPerBox: upb,
+                              costingUnit: customPricingBasis == 'PER_BOX' ? 'PETI' : 'UNIT',
+                              pricingBasis: customPricingBasis,
+                              enteredPrice: enteredParsed,
+                              components: comps,
+                              perUnitAdditionalCharges: SafeParse.toDouble(perUnitChargeCtrl.text),
+                              additionalCharges: SafeParse.toDouble(batchChargeCtrl.text),
+                              marginType: customMarginType,
+                              marginValue: SafeParse.toDouble(marginValCtrl.text),
+                              discountAmount: SafeParse.toDouble(discountCtrl.text),
+                              applyGst: customApplyGst,
+                              amountReceived: SafeParse.toDouble(amountReceivedCtrl.text),
+                            ),
+                          );
                           return Container(
                             width: double.infinity,
                             padding: const EdgeInsets.all(10),
@@ -2650,9 +2947,12 @@ class _CentralPlantInventoryScreenState
                               border: Border.all(color: const Color(0xFFBAE6FD)),
                             ),
                             child: Text(
-                              'Unit Cost: ₹${unitComp.toStringAsFixed(2)} | Batch Prod: ₹${(unitComp * q).toStringAsFixed(2)}\n'
-                              'Selling/Unit: ₹${sellUnit.toStringAsFixed(2)} | Est. Final (incl. GST): ₹${finalAmt.toStringAsFixed(2)}',
-                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF0369A1)),
+                              'Comp/Box: ₹${summary.componentCostPerBox.toStringAsFixed(2)} | Comp/Unit: ₹${summary.componentCostPerUnit.toStringAsFixed(2)}\n'
+                              'Material Total: ₹${summary.totalMaterialCost.toStringAsFixed(2)} | Eff/${summary.sellingPricePerPeti > 0 && customPricingBasis == 'PER_BOX' ? 'Box' : 'Unit'}: ₹${summary.effectiveCostPerCostingUnit.toStringAsFixed(2)}\n'
+                              'Selling/Box: ₹${summary.sellingPricePerPeti.toStringAsFixed(2)} | Selling/Unit: ₹${summary.sellingPricePerUnit.toStringAsFixed(2)}\n'
+                              'Taxable: ₹${summary.taxableAmount.toStringAsFixed(2)} | GST: ₹${summary.gstAmount.toStringAsFixed(2)}\n'
+                              'Final Total: ₹${summary.finalOrderAmount.toStringAsFixed(2)} | Due: ₹${summary.balanceDue.toStringAsFixed(2)}',
+                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF0369A1)),
                             ),
                           );
                         },
@@ -2712,16 +3012,65 @@ class _CentralPlantInventoryScreenState
                           return;
                         }
 
+                        final upb = useBoxPackaging ? (int.tryParse(unitsPerBoxCtrl.text.trim()) ?? 0) : 1;
+                        final boxes = useBoxPackaging ? (int.tryParse(totalBoxesCtrl.text.trim()) ?? 0) : 0;
+                        if (useBoxPackaging && (upb <= 0 || boxes <= 0)) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Boxes and Units per Box must be greater than zero.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                          return;
+                        }
+                        final enteredRaw = enteredPriceCtrl.text.trim();
+                        final double? enteredVal = enteredRaw.isNotEmpty ? double.tryParse(enteredRaw) : null;
+                        if (isCustomOrder && enteredRaw.isNotEmpty && (enteredVal == null || enteredVal < 0)) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Entered price must be a valid non-negative number.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                          return;
+                        }
+                        if (isCustomOrder && customPricingBasis == 'PER_BOX' && (!useBoxPackaging || boxes <= 0 || upb <= 0)) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Per Box pricing requires Boxes > 0 and Units per Box > 0.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                          return;
+                        }
+                        if (isCustomOrder && clientNameCtrl.text.trim().isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Client Name is required for a Custom Batch.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                          return;
+                        }
+
                         setDlgState(() => isSaving = true);
                         final res = await _invService.createProductionBatch({
                           'product_id': int.tryParse(selectedProduct!.id) ?? selectedProduct!.id,
                           'sku': selectedProduct!.sku,
                           'batch_number': batchNumCtrl.text.trim(),
                           'quantity_produced_units': qty,
+                          'units_per_box': upb,
+                          'total_boxes': boxes,
                           'shelf_life_days': days,
                           'expiry_date': dynamicExpiry,
                           'client_name': clientNameCtrl.text.trim(),
                           'client_contact': clientContactCtrl.text.trim(),
+                          'client_email': clientEmailCtrl.text.trim(),
+                          'package_name': packageNameCtrl.text.trim(),
+                          'bottle_size': bottleSizeCtrl.text.trim(),
+                          'carton_type': cartonTypeCtrl.text.trim(),
+                          if (requiredDeliveryDateCtrl.text.trim().isNotEmpty)
+                            'required_delivery_date': requiredDeliveryDateCtrl.text.trim(),
                           'linked_order': orderIdCtrl.text.trim().isNotEmpty
                               ? orderIdCtrl.text.trim()
                               : prefillOrderId,
@@ -2735,6 +3084,9 @@ class _CentralPlantInventoryScreenState
                           'custom_workflow_status': customWorkflowStatus,
                           if (isCustomOrder) ...{
                             'is_custom_batch': true,
+                            'pricing_basis': customPricingBasis,
+                            'costing_unit': customPricingBasis == 'PER_BOX' ? 'PETI' : 'UNIT',
+                            if (enteredVal != null) 'entered_price': enteredVal,
                             'component_costs': customCompCtrls
                                 .where((c) => c['name']!.text.trim().isNotEmpty)
                                 .map((c) => {
@@ -3512,16 +3864,17 @@ class _CentralPlantInventoryScreenState
                 const SizedBox(height: 14),
                 DropdownButtonFormField<String>(
                   initialValue: selectedType,
+                  isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Adjustment Type *',
                     border: OutlineInputBorder(),
                     isDense: true,
                   ),
                   items: const [
-                    DropdownMenuItem(value: 'DAMAGE', child: Text('Damage (Transit/Handling)')),
-                    DropdownMenuItem(value: 'RETURN', child: Text('Return (Customer/Dealer)')),
-                    DropdownMenuItem(value: 'EXPIRY', child: Text('Expiry Write-Off')),
-                    DropdownMenuItem(value: 'AUDIT_ADJUSTMENT', child: Text('Audit Reconciliation (+/-)')),
+                    DropdownMenuItem(value: 'DAMAGE', child: Text('Damage (Transit/Handling)', overflow: TextOverflow.ellipsis)),
+                    DropdownMenuItem(value: 'RETURN', child: Text('Return (Customer/Dealer)', overflow: TextOverflow.ellipsis)),
+                    DropdownMenuItem(value: 'EXPIRY', child: Text('Expiry Write-Off', overflow: TextOverflow.ellipsis)),
+                    DropdownMenuItem(value: 'AUDIT_ADJUSTMENT', child: Text('Audit Reconciliation (+/-)', overflow: TextOverflow.ellipsis)),
                   ],
                   onChanged: (val) {
                     if (val != null) setDlgState(() => selectedType = val);
@@ -4570,11 +4923,12 @@ class _CentralPlantInventoryScreenState
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
                   initialValue: ['NONE', 'PERCENT', 'FLAT_PER_UNIT'].contains(marginType) ? marginType : 'PERCENT',
+                  isExpanded: true,
                   decoration: const InputDecoration(labelText: 'Margin Type', isDense: true),
                   items: const [
-                    DropdownMenuItem(value: 'PERCENT', child: Text('Percentage (%)')),
-                    DropdownMenuItem(value: 'FLAT_PER_UNIT', child: Text('Flat ₹/Unit')),
-                    DropdownMenuItem(value: 'NONE', child: Text('No Margin')),
+                    DropdownMenuItem(value: 'PERCENT', child: Text('Percentage (%)', overflow: TextOverflow.ellipsis)),
+                    DropdownMenuItem(value: 'FLAT_PER_UNIT', child: Text('Flat ₹/Unit', overflow: TextOverflow.ellipsis)),
+                    DropdownMenuItem(value: 'NONE', child: Text('No Margin', overflow: TextOverflow.ellipsis)),
                   ],
                   onChanged: (v) => setDlgState(() => marginType = v ?? 'PERCENT'),
                 ),

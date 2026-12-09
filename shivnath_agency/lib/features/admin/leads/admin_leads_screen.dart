@@ -6,7 +6,9 @@ import '../../../core/services/followup_service.dart';
 import '../../../core/utils/contact_action_helper.dart';
 
 class AdminLeadsScreen extends StatefulWidget {
-  const AdminLeadsScreen({super.key});
+  final int? initialLeadId;
+
+  const AdminLeadsScreen({super.key, this.initialLeadId});
 
   @override
   State<AdminLeadsScreen> createState() => _AdminLeadsScreenState();
@@ -19,6 +21,7 @@ class _AdminLeadsScreenState extends State<AdminLeadsScreen> {
 
   bool _isLoading = true;
   bool _hasError = false;
+  bool _initialLeadOpened = false;
   String _errorMessage = '';
   @override
   void initState() {
@@ -215,6 +218,18 @@ class _AdminLeadsScreenState extends State<AdminLeadsScreen> {
 
         _isLoading = false;
       });
+      if (!_initialLeadOpened && widget.initialLeadId != null) {
+        _initialLeadOpened = true;
+        final target = leads.cast<Map<String, dynamic>?>().firstWhere(
+          (l) => int.tryParse(l?['id']?.toString() ?? '') == widget.initialLeadId,
+          orElse: () => null,
+        );
+        if (target != null && mounted) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _viewLead(target);
+          });
+        }
+      }
     } else {
       setState(() {
         _isLoading = false;

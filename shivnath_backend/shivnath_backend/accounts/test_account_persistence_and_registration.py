@@ -257,7 +257,7 @@ class AccountPersistenceAndRegistrationRegressionTests(TestCase):
         # 5. Non-existent account returns 400 "No account found"
         r5 = self.client.post('/api/auth/login/', {'email': 'ghost_user@waternow.test', 'password': 'Password123!'})
         self.assertEqual(r5.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('No account found with these credentials', str(r5.data))
+        self.assertIn('Your account is not registered. Please register first to continue.', str(r5.data))
 
     def test_06_admin_user_directory_visibility_and_isolation(self):
         """Verify Admin User Directory correctly returns registered customers and excludes admin/staff."""

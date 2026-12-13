@@ -727,7 +727,7 @@ class LoginSerializer(serializers.Serializer):
 
         if not candidates:
             raise serializers.ValidationError({
-                'email': 'No account found with these credentials.'
+                'email': 'Your account is not registered. Please register first to continue.'
             })
 
         user = None

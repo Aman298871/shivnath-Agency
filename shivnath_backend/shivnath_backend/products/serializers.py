@@ -320,6 +320,14 @@ class ProductSerializer(serializers.ModelSerializer):
         ret['dealer_wholesale_price'] = float(instance.dealer_transfer_price or 0.0)
         ret['retail_mrp'] = float(instance.mrp or instance.price or 0.0)
         ret['customer_price'] = float(instance.price or 0.0)
+        try:
+            from .packaging_services import get_product_moq_info
+            req = self.context.get("request") if isinstance(self.context, dict) else None
+            user = getattr(req, "user", None) if req else None
+            channel = "FRANCHISE" if (user and user.is_authenticated and hasattr(user, "franchise_profile")) else "CUSTOMER"
+            ret['moq_info'] = get_product_moq_info(instance, channel=channel)
+        except Exception:
+            pass
 
         return ret
 
@@ -432,4 +440,4 @@ class MinimumOrderPackagingRuleSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'created_at', 'updated_at', 'is_baseline', 'franchise_name', 'franchise_dealer_code']
 
     def get_is_baseline(self, obj):
-        return obj.franchise is None
+        return obj.franchise is None

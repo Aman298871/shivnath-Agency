@@ -509,10 +509,12 @@ def notify_order_created(order):
     except Exception:
         pass
 
-    title = "New Website Order" if is_website else "New Customer Order"
+    source_domain = getattr(order, 'source_domain', '') or ''
+    domain_suffix = f" — {source_domain}" if source_domain else ""
+    title = f"New Website Order{domain_suffix}" if is_website else "New Customer Order"
     if is_website:
         phone_part = f" ({customer_phone})" if customer_phone else ""
-        admin_body = f"Website Customer: {client_name}{phone_part} • #{order.order_code}{item_summary} • ₹{amount:,.2f} [WEBSITE]"
+        admin_body = f"Website Customer: {client_name}{phone_part} • #{order.order_code}{item_summary} • ₹{amount:,.2f} [{source_domain or 'WEBSITE'}]"
         cust_body = f"Your website order #{order.order_code} for ₹{amount:,.2f}{item_summary} has been received by Shivnath Agencies."
     elif is_direct:
         admin_body = f"Customer: {client_name} • #{order.order_code}{item_summary} • ₹{amount:,.2f} (Direct Company Order)"
@@ -525,7 +527,7 @@ def notify_order_created(order):
     # 1. In-App Notification records (idempotent)
     try:
         from accounts.models import AdminNotification, FranchiseNotification, CustomerNotification
-        notif_title = f"New Website Order: #{order.order_code}" if is_website else f"New Customer Order: #{order.order_code}"
+        notif_title = f"New Website Order{domain_suffix}: #{order.order_code}" if is_website else f"New Customer Order: #{order.order_code}"
         an, c_an = AdminNotification.objects.get_or_create(
             title=notif_title,
             notification_type='order_placed',

@@ -142,6 +142,7 @@ void main() {
           totalBoxes: boxes,
           unitsPerBox: upb,
           costingUnit: 'UNIT',
+          pricingBasis: 'PER_UNIT',
           components: [
             CustomComponentCost(name: 'Bottle', quantityPerUnit: 1, unitPrice: 8.0),
             CustomComponentCost(name: 'Cap', quantityPerUnit: 1, unitPrice: 2.0),

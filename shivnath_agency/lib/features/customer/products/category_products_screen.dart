@@ -8,6 +8,7 @@ import '../cart/customer_cart_screen.dart';
 import '../../../core/widgets/product_thumbnail.dart';
 import 'product_detail_screen.dart';
 import '../../../core/widgets/moq_confirmation_dialog.dart';
+import '../../../core/utils/product_search_helper.dart';
 
 /// Screen showing all products belonging to a specific category.
 /// Navigated to when a customer taps a category card on the home screen.
@@ -27,6 +28,7 @@ class CategoryProductsScreen extends StatefulWidget {
 
 class _CategoryProductsScreenState extends State<CategoryProductsScreen> {
   final ProductRepository _productRepository = ProductRepository();
+  final TextEditingController _searchController = TextEditingController();
   bool _loading = true;
   List<ProductModel> _products = [];
   String _search = '';
@@ -36,6 +38,12 @@ class _CategoryProductsScreenState extends State<CategoryProductsScreen> {
   void initState() {
     super.initState();
     _fetchProducts();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> _fetchProducts() async {
@@ -114,12 +122,10 @@ class _CategoryProductsScreenState extends State<CategoryProductsScreen> {
   }
 
   List<ProductModel> get _filtered {
-    final q = _search.trim().toLowerCase();
     final activeOnly = _products.where(
       (p) => p.status.toLowerCase() == 'active' || p.status.isEmpty,
     );
-    if (q.isEmpty) return activeOnly.toList();
-    return activeOnly.where((p) => p.name.toLowerCase().contains(q)).toList();
+    return activeOnly.where((p) => matchesProductSearch(p, _search)).toList();
   }
 
   @override
@@ -219,6 +225,7 @@ class _CategoryProductsScreenState extends State<CategoryProductsScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
             child: TextField(
+              controller: _searchController,
               onChanged: (v) => setState(() => _search = v),
               decoration: InputDecoration(
                 hintText: 'Search in ${widget.categoryName}…',
@@ -313,7 +320,10 @@ class _CategoryProductsScreenState extends State<CategoryProductsScreen> {
           if (_search.isNotEmpty) ...[
             const SizedBox(height: 12),
             TextButton(
-              onPressed: () => setState(() => _search = ''),
+              onPressed: () {
+                _searchController.clear();
+                setState(() => _search = '');
+              },
               child: const Text('Clear search'),
             ),
           ],

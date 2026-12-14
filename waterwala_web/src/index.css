@@ -1,0 +1,16 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  input,
+  select,
+  textarea {
+    font-size: max(1rem, 1em);
+  }
+
+  :focus-visible {
+    outline: 3px solid #0284c7;
+    outline-offset: 2px;
+  }
+}

@@ -9,6 +9,7 @@ import '../cart/customer_cart_screen.dart';
 import '../../../core/widgets/product_thumbnail.dart';
 import 'product_detail_screen.dart';
 import '../../../core/widgets/moq_confirmation_dialog.dart';
+import '../../../core/utils/product_search_helper.dart';
 
 class CustomerProductsScreen extends StatefulWidget {
   const CustomerProductsScreen({super.key});
@@ -18,6 +19,7 @@ class CustomerProductsScreen extends StatefulWidget {
 }
 
 class _CustomerProductsScreenState extends State<CustomerProductsScreen> {
+  final TextEditingController _searchController = TextEditingController();
   String search = '';
   int? selectedCategoryId;
   String selectedCategoryName = 'Bottles';
@@ -35,6 +37,12 @@ class _CustomerProductsScreenState extends State<CustomerProductsScreen> {
       _fetchProducts();
       _fetchCategories();
     });
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> _fetchProducts() async {
@@ -95,10 +103,7 @@ class _CustomerProductsScreenState extends State<CustomerProductsScreen> {
   @override
   Widget build(BuildContext context) {
     final products = _loadedProducts.where((product) {
-      final matchesSearch =
-          search.trim().isEmpty ||
-          product.name.toLowerCase().contains(search.toLowerCase());
-      return matchesSearch;
+      return matchesProductSearch(product, search);
     }).toList();
 
     return LayoutBuilder(
@@ -471,6 +476,7 @@ class _CustomerProductsScreenState extends State<CustomerProductsScreen> {
 
   Widget _searchField() {
     return TextField(
+      controller: _searchController,
       onChanged: (value) {
         setState(() {
           search = value;
@@ -482,6 +488,7 @@ class _CustomerProductsScreenState extends State<CustomerProductsScreen> {
         suffixIcon: search.isNotEmpty
             ? IconButton(
                 onPressed: () {
+                  _searchController.clear();
                   setState(() {
                     search = '';
                   });

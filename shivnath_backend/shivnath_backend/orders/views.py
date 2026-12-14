@@ -176,7 +176,27 @@ class OrderListCreateView(APIView):
             registered_franchise = creator_fp
         elif order_source_raw == 'WEBSITE':
             order_source = 'WEBSITE'
-            serving_franchise = None
+            if serving_franchise_id:
+                from accounts.models import FranchiseProfile
+                from accounts.services import resolve_serviceable_franchises
+                try:
+                    sf = FranchiseProfile.objects.get(id=serving_franchise_id, status='approved')
+                    if zone:
+                        serv_res = resolve_serviceable_franchises(zone=zone, district=rel.district if rel else None, allow_fallback=True)
+                        allowed_ids = {f['id'] for f in serv_res.get('franchises', [])}
+                        if allowed_ids and sf.id not in allowed_ids:
+                            return Response({
+                                'success': False,
+                                'message': f'Franchise "{sf.business_name}" is not serviceable for your delivery area ({zone.name}).'
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                    serving_franchise = sf
+                except FranchiseProfile.DoesNotExist:
+                    return Response({
+                        'success': False,
+                        'message': 'Selected serving franchise does not exist or is not approved.'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+            else:
+                serving_franchise = None
         elif order_source_raw in DIRECT_SOURCES or (creator and (creator.is_staff or creator.is_superuser) and not serving_franchise_id):
             order_source = 'DIRECT_COMPANY'
             serving_franchise = None
@@ -217,7 +237,7 @@ class OrderListCreateView(APIView):
             serving_franchise = None
 
         # Payment mode validation
-        if order_source in ['DIRECT_COMPANY', 'WATER_WALLET', 'WATER_WALLET_REDEMPTION']:
+        if order_source in ['DIRECT_COMPANY', 'WATER_WALLET', 'WATER_WALLET_REDEMPTION'] or (order_source == 'WEBSITE' and not serving_franchise):
             if is_customer and req_pm in ['COD', 'CASH', 'CASH_ON_DELIVERY', 'PAY_ON_DELIVERY', 'PENDING_COD']:
                 return Response(
                     {
@@ -365,6 +385,12 @@ class OrderListCreateView(APIView):
                 serving_franchise = None
                 registered_franchise = None
                 resolved_franchise_name = 'Shivnath Central Admin (Water Wallet)'
+            elif order_source == 'WEBSITE':
+                if serving_franchise:
+                    resolved_franchise_name = serving_franchise.business_name
+                else:
+                    serving_franchise = None
+                    resolved_franchise_name = 'Water Wala Website (waterwala.com)'
             elif order_source == 'DIRECT_COMPANY' or not serving_franchise:
                 order_source = 'DIRECT_COMPANY'
                 serving_franchise = None
@@ -375,6 +401,8 @@ class OrderListCreateView(APIView):
                 resolved_franchise_name = 'Shivnath Agency (Direct)'
 
             order_data['order_source'] = order_source
+            order_data['source_channel'] = str(request.data.get('source_channel') or ('WATERWALA_WEBSITE' if order_source == 'WEBSITE' else '')).strip()[:50]
+            order_data['source_domain'] = str(request.data.get('source_domain') or ('waterwala.com' if order_source == 'WEBSITE' else '')).strip()[:120]
             order_data['franchise_name'] = resolved_franchise_name
 
             if order_source == 'FRANCHISE':
@@ -745,7 +773,8 @@ class OrderListCreateView(APIView):
             # Authoritative targeted notifications dispatched strictly on DB transaction commit
             def _dispatch_order_placed_notifs():
                 try:
-                    send_order_placed_notifications(order, stock_cycle)
+                    if getattr(order, 'order_source', '') != 'WEBSITE':
+                        send_order_placed_notifications(order, stock_cycle)
                     from accounts.fcm_services import notify_order_created
                     notify_order_created(order)
                 except Exception as notif_err:
@@ -767,6 +796,8 @@ class OrderListCreateView(APIView):
                             'id': order.id,
                             'order_code': getattr(order, 'order_code', str(order.id)),
                             'order_source': getattr(order, 'order_source', 'DIRECT_COMPANY'),
+                            'source_channel': getattr(order, 'source_channel', ''),
+                            'source_domain': getattr(order, 'source_domain', ''),
                             'customer_name': getattr(order, 'client_name', '') or ((creator.get_full_name() or creator.username) if creator else 'Guest'),
                             'customer_phone': getattr(order, 'phone', '') or (getattr(getattr(creator, 'profile', None), 'phone', '') if creator else ''),
                             'customer_id': creator.id if creator else None,

@@ -750,7 +750,7 @@ class LoginSerializer(serializers.Serializer):
 
         if user is None:
             raise serializers.ValidationError({
-                'password': 'Incorrect password.'
+                'password': 'Incorrect password. Please try again.'
             })
 
         profile, _ = UserProfile.objects.get_or_create(

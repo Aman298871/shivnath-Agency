@@ -138,86 +138,142 @@ class ProductListCreateView(APIView):
         product_status = request.query_params.get("status", "").strip()
 
         if search:
-            queryset = queryset.filter(
-                Q(name__icontains=search)
-                | Q(sku__icontains=search)
-                | Q(size__icontains=search)
-                | Q(description__icontains=search)
-            )
+            size_synonyms = {
+                "200ml": ["200ml", "200 ml"],
+                "250ml": ["250ml", "250 ml"],
+                "500ml": ["500ml", "500 ml"],
+                "1l": ["1l", "1 l", "1 litre", "1 liter", "1000ml", "1000 ml"],
+                "1litre": ["1l", "1 l", "1 litre", "1 liter", "1000ml", "1000 ml"],
+                "1liter": ["1l", "1 l", "1 litre", "1 liter", "1000ml", "1000 ml"],
+                "20l": ["20l", "20 l", "20 litre", "20 liter", "20000ml"],
+                "20litre": ["20l", "20 l", "20 litre", "20 liter", "20000ml"],
+                "20liter": ["20l", "20 l", "20 litre", "20 liter", "20000ml"],
+            }
+            compact_q = search.lower().replace(" ", "")
+            if compact_q in size_synonyms:
+                syn_q = Q()
+                for v in size_synonyms[compact_q]:
+                    syn_q |= Q(name__icontains=v) | Q(size__icontains=v) | Q(sku__icontains=v)
+                queryset = queryset.filter(syn_q)
+            else:
+                for token in [t for t in search.split() if t]:
+                    tok_low = token.lower()
+                    variants = size_synonyms.get(tok_low, [token])
+                    tok_q = Q()
+                    for v in variants:
+                        tok_q |= (
+                            Q(name__icontains=v)
+                            | Q(sku__icontains=v)
+                            | Q(size__icontains=v)
+                            | Q(description__icontains=v)
+                            | Q(category__icontains=v)
+                            | Q(category_ref__name__icontains=v)
+                            | Q(package_type__icontains=v)
+                        )
+                    queryset = queryset.filter(tok_q)
+
+        def _legacy_size_q(cat_name_low):
+            unlinked = Q(category_ref__isnull=True)
+            if "200" in cat_name_low:
+                return unlinked & (Q(volume_ml=200) | Q(size__icontains="200") | Q(name__icontains="200ml") | Q(name__icontains="200 ml"))
+            if "250" in cat_name_low:
+                return unlinked & (Q(volume_ml=250) | Q(size__icontains="250") | Q(name__icontains="250ml") | Q(name__icontains="250 ml"))
+            if "500" in cat_name_low:
+                return unlinked & (Q(volume_ml=500) | Q(size__icontains="500") | Q(name__icontains="500ml") | Q(name__icontains="500 ml"))
+            if "1 litre" in cat_name_low or "1 liter" in cat_name_low or "1l" in cat_name_low or "1000" in cat_name_low:
+                return unlinked & (
+                    Q(volume_ml=1000)
+                    | Q(size__iexact="1L")
+                    | Q(size__iexact="1 L")
+                    | Q(size__icontains="1 litre")
+                    | Q(size__icontains="1 liter")
+                    | Q(name__icontains="1l ")
+                    | Q(name__icontains=" 1l")
+                    | Q(name__icontains="1 litre")
+                    | Q(name__icontains="1 liter")
+                )
+            if "20 litre" in cat_name_low or "20 liter" in cat_name_low or "20l" in cat_name_low or "20000" in cat_name_low:
+                return unlinked & (
+                    Q(volume_ml=20000)
+                    | Q(size__icontains="20l")
+                    | Q(size__icontains="20 l")
+                    | Q(size__icontains="20 litre")
+                    | Q(name__icontains="20l")
+                    | Q(name__icontains="20 litre")
+                )
+            return None
 
         if category_id and category_id.isdigit():
             cat_id = int(category_id)
             try:
                 cat = ProductCategory.objects.get(pk=cat_id)
                 all_cat_ids = set(cat.get_descendant_ids())
+                # Include exact-name or exact-slug duplicates and their descendants
+                dup_qs = ProductCategory.objects.filter(name__iexact=cat.name)
                 if cat.slug:
-                    same_slug_ids = ProductCategory.objects.filter(slug=cat.slug).values_list("id", flat=True)
-                    all_cat_ids.update(same_slug_ids)
+                    dup_qs = dup_qs | ProductCategory.objects.filter(slug=cat.slug)
+                for dup in dup_qs:
+                    all_cat_ids.update(dup.get_descendant_ids())
 
                 c_low = cat.name.lower()
-                if "bottle" in c_low:
-                    bottle_cat_ids = ProductCategory.objects.filter(
-                        Q(name__icontains="bottle") | Q(slug__icontains="bottle")
-                    ).values_list("id", flat=True)
-                    all_cat_ids.update(bottle_cat_ids)
-                    queryset = queryset.filter(
-                        Q(category_ref_id__in=all_cat_ids)
-                        | Q(package_type="BOTTLE")
-                        | Q(category__icontains="bottle")
-                        | Q(category_ref__name__icontains="bottle")
-                    )
+                size_q = _legacy_size_q(c_low)
+                if size_q is not None or cat.parent_id is not None:
+                    # Leaf or size-specific category: match ONLY this category/descendants (+ matching unlinked legacy size)
+                    q_filter = Q(category_ref_id__in=all_cat_ids)
+                    if size_q is not None:
+                        q_filter = q_filter | size_q
+                    queryset = queryset.filter(q_filter)
                 elif "jar" in c_low:
-                    jar_cat_ids = ProductCategory.objects.filter(
-                        Q(name__icontains="jar") | Q(slug__icontains="jar")
-                    ).values_list("id", flat=True)
-                    all_cat_ids.update(jar_cat_ids)
                     queryset = queryset.filter(
                         Q(category_ref_id__in=all_cat_ids)
-                        | Q(package_type="JAR")
-                        | Q(category__icontains="jar")
-                        | Q(category_ref__name__icontains="jar")
+                        | (Q(category_ref__isnull=True) & (Q(package_type="JAR") | Q(category__icontains="jar") | Q(size__icontains="20") | Q(name__icontains="jar")))
                     )
-                else:
-                    same_name_ids = ProductCategory.objects.filter(
-                        Q(name__iexact=cat.name) | Q(name__icontains=cat.name)
-                    ).values_list("id", flat=True)
-                    all_cat_ids.update(same_name_ids)
+                elif "bottle" in c_low:
                     queryset = queryset.filter(
                         Q(category_ref_id__in=all_cat_ids)
-                        | Q(category__iexact=cat.name)
-                        | Q(category__icontains=cat.name)
+                        | (Q(category_ref__isnull=True) & (Q(package_type="BOTTLE") | Q(category__icontains="bottle")))
+                    ).exclude(Q(size__icontains="20l") | Q(size__icontains="20 l") | Q(name__icontains="jar") | Q(package_type="JAR"))
+                else:
+                    queryset = queryset.filter(
+                        Q(category_ref_id__in=all_cat_ids)
+                        | (Q(category_ref__isnull=True) & Q(category__iexact=cat.name))
                     )
             except ProductCategory.DoesNotExist:
                 queryset = queryset.filter(category_ref_id=cat_id)
         elif category and category.lower() != "all":
             c_low = category.lower()
-            matched_cat_ids = set(ProductCategory.objects.filter(
-                Q(name__icontains=c_low) | Q(slug__icontains=c_low)
-            ).values_list("id", flat=True))
-
-            if "bottle" in c_low:
-                queryset = queryset.filter(
-                    Q(category_ref_id__in=matched_cat_ids)
-                    | Q(category__icontains="bottle")
-                    | Q(package_type="BOTTLE")
-                    | Q(category_ref__name__icontains="bottle")
-                    | Q(category_ref__parent__name__icontains="bottle")
+            matched_cats = ProductCategory.objects.filter(
+                Q(name__iexact=category) | Q(slug__iexact=c_low)
+            )
+            matched_cat_ids = set()
+            for mc in matched_cats:
+                matched_cat_ids.update(mc.get_descendant_ids())
+            if not matched_cat_ids:
+                matched_cat_ids = set(
+                    ProductCategory.objects.filter(
+                        Q(name__icontains=c_low) | Q(slug__icontains=c_low)
+                    ).values_list("id", flat=True)
                 )
+
+            size_q = _legacy_size_q(c_low)
+            if size_q is not None:
+                q_filter = Q(category_ref_id__in=matched_cat_ids) | size_q
+                queryset = queryset.filter(q_filter)
             elif "jar" in c_low:
                 queryset = queryset.filter(
                     Q(category_ref_id__in=matched_cat_ids)
-                    | Q(category__icontains="jar")
-                    | Q(package_type="JAR")
-                    | Q(category_ref__name__icontains="jar")
-                    | Q(category_ref__parent__name__icontains="jar")
+                    | (Q(category_ref__isnull=True) & (Q(package_type="JAR") | Q(category__icontains="jar") | Q(size__icontains="20") | Q(name__icontains="jar")))
                 )
+            elif "bottle" in c_low:
+                queryset = queryset.filter(
+                    Q(category_ref_id__in=matched_cat_ids)
+                    | (Q(category_ref__isnull=True) & (Q(package_type="BOTTLE") | Q(category__icontains="bottle")))
+                ).exclude(Q(size__icontains="20") | Q(name__icontains="jar") | Q(package_type="JAR"))
             else:
                 queryset = queryset.filter(
                     Q(category_ref_id__in=matched_cat_ids)
                     | Q(category__iexact=category)
-                    | Q(category__icontains=category)
                     | Q(category_ref__name__iexact=category)
-                    | Q(category_ref__parent__name__iexact=category)
                 )
 
         include_inactive = request.query_params.get("include_inactive", "").strip().lower() in ["true", "1"]
@@ -300,7 +356,7 @@ class ProductDetailView(APIView):
         product = get_object_or_404(Product.objects.select_related("category_ref"), pk=pk)
         return Response({
             "success": True,
-            "product": ProductSerializer(product).data,
+            "product": ProductSerializer(product, context={"request": request}).data,
         })
 
     def patch(self, request, pk):
@@ -314,6 +370,7 @@ class ProductDetailView(APIView):
             product,
             data=request.data,
             partial=True,
+            context={"request": request},
         )
 
         if not serializer.is_valid():
@@ -1172,4 +1229,4 @@ class PackagingRuleCheckView(APIView):
             'overall_valid': overall_valid,
             'items': results,
         })
-
+

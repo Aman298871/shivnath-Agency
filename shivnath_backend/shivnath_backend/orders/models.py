@@ -193,6 +193,20 @@ class Order(models.Model):
         help_text="Whether this order is served by a Wholesale Dealer or directly by Shivnath Agency."
     )
 
+    source_channel = models.CharField(
+        max_length=50,
+        blank=True,
+        default='',
+        help_text="Specific channel identifier (e.g. WATERWALA_WEBSITE, FLUTTER_APP)."
+    )
+
+    source_domain = models.CharField(
+        max_length=120,
+        blank=True,
+        default='',
+        help_text="Originating website domain (e.g. waterwala.com)."
+    )
+
     territory = models.CharField(
         max_length=150,
         blank=True,

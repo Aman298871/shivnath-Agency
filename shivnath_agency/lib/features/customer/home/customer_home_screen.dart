@@ -22,6 +22,7 @@ import '../../../core/providers/wallet_provider.dart';
 import '../wallet/customer_wallet_screen.dart';
 import '../../../core/widgets/moq_confirmation_dialog.dart';
 import '../../../core/services/packaging_service.dart';
+import '../../../core/utils/product_search_helper.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
   final VoidCallback? onOpenProducts;
@@ -43,6 +44,7 @@ class CustomerHomeScreen extends StatefulWidget {
 
 class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   UserModel? _currentUser;
+  final TextEditingController _searchController = TextEditingController();
   String search = '';
   int _unreadNotificationsCount = 0;
 
@@ -50,6 +52,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   void initState() {
     super.initState();
     _loadInitialData();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadInitialData() async {
@@ -260,7 +268,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     final allProducts = providerProducts.isNotEmpty ? providerProducts : ProductRepository.cachedProducts;
 
     final filteredProducts = allProducts.where((product) {
-      return product.name.toLowerCase().contains(search.toLowerCase().trim());
+      return matchesProductSearch(product, search);
     }).toList();
 
     final products = search.trim().isEmpty
@@ -357,6 +365,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             TextField(
+              controller: _searchController,
               onChanged: (value) {
                 setState(() {
                   search = value;
@@ -368,6 +377,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 suffixIcon: search.isNotEmpty
                     ? IconButton(
                         onPressed: () {
+                          _searchController.clear();
                           setState(() {
                             search = '';
                           });

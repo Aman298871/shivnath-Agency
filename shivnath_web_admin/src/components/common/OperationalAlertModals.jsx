@@ -15,8 +15,9 @@ export const NewOrderAlertModal = ({ order, isOpen, onClose, onOpenOrder, queueC
   const items = Array.isArray(order.items) ? order.items : [];
   const orderSource = String(order.order_source || 'DIRECT_COMPANY').toUpperCase();
   const isWebsite = orderSource === 'WEBSITE';
+  const sourceDomain = order.source_domain || (order.source_channel === 'WATERWALA_WEBSITE' ? 'waterwala.com' : '');
   const fulfillmentType = isWebsite
-    ? 'Public Website Order (Awaiting Admin Confirmation)'
+    ? (sourceDomain ? `Website — ${sourceDomain}` : 'Public Website Order (Awaiting Admin Confirmation)')
     : (order.fulfillment_type || order.fulfillment || order.serving_franchise_name || 'Shivnath Agency (Central Fulfillment)');
 
   const handleAction = () => {
@@ -32,7 +33,7 @@ export const NewOrderAlertModal = ({ order, isOpen, onClose, onOpenOrder, queueC
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={isWebsite ? '🌐 New Website Order Received!' : '🚨 New Customer Order Awaiting Fulfillment!'}
+      title={isWebsite ? (sourceDomain ? `🌐 New Website Order — ${sourceDomain}` : '🌐 New Website Order Received!') : '🚨 New Customer Order Awaiting Fulfillment!'}
       size="md"
     >
       <div className="space-y-4">
@@ -45,7 +46,7 @@ export const NewOrderAlertModal = ({ order, isOpen, onClose, onOpenOrder, queueC
               <div className="flex items-center gap-2 flex-wrap">
                 <p className="text-sm font-bold text-slate-900">Order #{orderNum}</p>
                 <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${isWebsite ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700'}`}>
-                  {orderSource}
+                  {isWebsite && sourceDomain ? `WEBSITE • ${sourceDomain}` : orderSource}
                 </span>
                 {queueCount > 1 && (
                   <span className="text-[10px] font-semibold bg-white/80 text-slate-700 px-2 py-0.5 rounded-full border border-slate-200">

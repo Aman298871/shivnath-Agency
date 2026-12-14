@@ -389,6 +389,8 @@ class OrderSerializer(serializers.ModelSerializer):
             'territory',
             'delivery_address',
             'order_source',
+            'source_channel',
+            'source_domain',
             'order_source_display',
 
 
@@ -1008,6 +1010,9 @@ class OrderSerializer(serializers.ModelSerializer):
             fname = obj.snapshot_serving_dealer_name or (obj.serving_franchise.business_name if obj.serving_franchise else '')
             fcode = self.get_serving_franchise_code(obj)
             return f"Franchise-Assisted: {fname} ({fcode})" if fname else 'Franchise-Assisted'
+        elif src == 'WEBSITE':
+            domain = getattr(obj, 'source_domain', '') or 'waterwala.com'
+            return f"Website — {domain}"
         elif src in ['WATER_WALLET', 'WATER_WALLET_REDEMPTION']:
             return 'Direct Shivnath (Water Wallet Redemption)'
         return src or 'Direct Shivnath'

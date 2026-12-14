@@ -642,7 +642,7 @@ export default function Orders() {
                         {ord.order_source === 'WEBSITE' ? (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] bg-indigo-50 text-indigo-800 font-semibold border border-indigo-200 shadow-sm">
                             <span className="h-1.5 w-1.5 rounded-full bg-indigo-500"></span>
-                            Website Enquiry
+                            {ord.source_domain ? `Website — ${ord.source_domain}` : ord.source_channel === 'WATERWALA_WEBSITE' ? 'Website — waterwala.com' : 'Website Enquiry'}
                           </span>
                         ) : (ord.order_source === 'DIRECT_COMPANY' || ord.order_source === 'WATER_WALLET' || ord.order_source === 'WATER_WALLET_REDEMPTION' || !ord.serving_franchise || (typeof ord.franchise_name === 'string' && ord.franchise_name.includes('Direct'))) ? (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] bg-emerald-50 text-emerald-800 font-semibold border border-emerald-200 shadow-sm">
@@ -892,7 +892,7 @@ export default function Orders() {
                     {selectedOrder.order_source === 'WEBSITE' ? (
                       <span className="inline-flex items-center gap-1 font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200">
                         <span className="h-1.5 w-1.5 rounded-full bg-indigo-500"></span>
-                        Website Enquiry Order
+                        {selectedOrder.source_domain ? `Website — ${selectedOrder.source_domain}` : selectedOrder.source_channel === 'WATERWALA_WEBSITE' ? 'Website — waterwala.com' : 'Website Enquiry Order'}
                       </span>
                     ) : (selectedOrder.order_source === 'DIRECT_COMPANY' || selectedOrder.order_source === 'WATER_WALLET' || selectedOrder.order_source === 'WATER_WALLET_REDEMPTION' || !selectedOrder.serving_franchise || (typeof selectedOrder.franchise_name === 'string' && selectedOrder.franchise_name.includes('Direct'))) ? (
                       <span className="inline-flex items-center gap-1 font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">

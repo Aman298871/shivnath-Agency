@@ -700,10 +700,7 @@ class RawMaterialDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
 
 
 class ProductionBatchListCreateAPIView(views.APIView):
-    def get_permissions(self):
-        if self.request.method in ['GET', 'HEAD', 'OPTIONS']:
-            return [permissions.IsAuthenticated()]
-        return [IsStockManagerOrAdmin()]
+    permission_classes = [IsStockManagerOrAdmin]
 
     def get(self, request):
         batches = ProductionBatch.objects.select_related(

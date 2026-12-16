@@ -1451,11 +1451,21 @@ def notify_custom_pack_request_created(custom_req):
     body = f"{cust_name} requested {qty_label} of {custom_req.bottle_size} for \"{custom_req.client_name}\"."
 
     try:
-        from accounts.models import AdminNotification
+        from accounts.models import AdminNotification, publish_system_event
         AdminNotification.objects.get_or_create(
             notification_type='custom_pack_request',
             reference_id=custom_req.id,
             defaults={'title': title, 'message': body},
+        )
+        publish_system_event(
+            'custom_pack.requested',
+            {
+                'request_id': custom_req.id,
+                'client_name': custom_req.client_name,
+                'customer_name': cust_name,
+                'bottle_size': custom_req.bottle_size,
+                'quantity': custom_req.quantity,
+            },
         )
     except Exception:
         logger.exception("FCM: Failed to create AdminNotification for CustomBrandedOrderRequest #%s", custom_req.id)

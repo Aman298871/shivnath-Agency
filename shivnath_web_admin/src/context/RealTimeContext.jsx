@@ -66,7 +66,7 @@ export const RealTimeProvider = ({ children }) => {
     const evType = event.type || event.event_type;
     // For events backed by authoritative AdminNotification DB rows, refresh notifications
     // directly so numeric IDs & reference_ids match cleanly without duplicate alert cards.
-    if (['franchise.registered', 'stock_request.created', 'order.created'].includes(evType)) {
+    if (['franchise.registered', 'stock_request.created', 'order.created', 'custom_pack.requested'].includes(evType)) {
       fetchInitialNotifications();
     } else {
       const refId = event.payload?.reference_id ?? event.payload?.franchise_id ?? event.payload?.request_id ?? event.payload?.order_id;
@@ -168,6 +168,7 @@ export const RealTimeProvider = ({ children }) => {
       // Specific named event types
       const knownEvents = [
         'order.created',
+        'custom_pack.requested',
         'order.updated',
         'payment.recorded',
         'payment.verified',

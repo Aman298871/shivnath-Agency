@@ -3086,7 +3086,7 @@ class _CentralPlantInventoryScreenState
                             'is_custom_batch': true,
                             'pricing_basis': customPricingBasis,
                             'costing_unit': customPricingBasis == 'PER_BOX' ? 'PETI' : 'UNIT',
-                            if (enteredVal != null) 'entered_price': enteredVal,
+                            'entered_price': ?enteredVal,
                             'component_costs': customCompCtrls
                                 .where((c) => c['name']!.text.trim().isNotEmpty)
                                 .map((c) => {

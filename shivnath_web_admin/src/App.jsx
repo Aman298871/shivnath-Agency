@@ -18,6 +18,7 @@ import Reports from './pages/Reports';
 import AuditLogs from './pages/AuditLogs';
 import PlantStock from './pages/PlantStock';
 import Quotations from './pages/Quotations';
+import CustomPackRequests from './pages/CustomPackRequests';
 import LeadsFollowups from './pages/LeadsFollowups';
 import BomRecipeMaster from './pages/BomRecipeMaster';
 import Suppliers from './pages/Suppliers';
@@ -102,6 +103,7 @@ export default function App() {
               <Route path="suppliers" element={<ProtectedRoute module="inventory"><ErrorBoundary><Suppliers /></ErrorBoundary></ProtectedRoute>} />
               <Route path="plant-stock" element={<ProtectedRoute module="inventory"><ErrorBoundary><PlantStock /></ErrorBoundary></ProtectedRoute>} />
               <Route path="quotations" element={<ProtectedRoute module="billing"><ErrorBoundary><Quotations /></ErrorBoundary></ProtectedRoute>} />
+              <Route path="custom-pack-requests" element={<ProtectedRoute module="billing"><ErrorBoundary><CustomPackRequests /></ErrorBoundary></ProtectedRoute>} />
               <Route path="moq-delivery" element={<ProtectedRoute module="moq"><ErrorBoundary><MoqDelivery /></ErrorBoundary></ProtectedRoute>} />
               <Route path="billing" element={<ProtectedRoute module="billing"><ErrorBoundary><Billing /></ErrorBoundary></ProtectedRoute>} />
               <Route path="employees" element={<ProtectedRoute module="employees" action="manage"><ErrorBoundary><Employees /></ErrorBoundary></ProtectedRoute>} />

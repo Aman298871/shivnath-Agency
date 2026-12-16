@@ -183,8 +183,9 @@ class ExportReportCSVView(APIView):
         # Role scoping
         if not is_admin and franchise_profile:
             qs = qs.filter(
-                Q(serving_franchise=franchise_profile) |
-                Q(registered_franchise=franchise_profile)
+                serving_franchise=franchise_profile
+            ).exclude(
+                order_source__in=['DIRECT_COMPANY', 'ADMIN_DIRECT', 'WEBSITE', 'WATER_WALLET', 'WATER_WALLET_REDEMPTION']
             )
 
         # Optional filters
@@ -254,7 +255,14 @@ class ExportReportCSVView(APIView):
                 except Exception:
                     pass
 
-            source_display = "Direct Company (Central Plant)" if o.order_source == 'DIRECT_COMPANY' else "Franchise Fulfilled"
+            if o.order_source == 'DIRECT_COMPANY':
+                source_display = "Direct Company (Central Plant)"
+            elif o.order_source == 'WEBSITE':
+                source_display = "Website (waterwala.com)"
+            elif o.order_source in ('WATER_WALLET', 'WATER_WALLET_REDEMPTION'):
+                source_display = "Water Wallet"
+            else:
+                source_display = "Franchise Fulfilled"
             serving_name = o.serving_franchise.business_name if o.serving_franchise else ("Shivnath Agency (Direct)" if o.order_source == 'DIRECT_COMPANY' else o.franchise_name)
             zone_name = o.zone.name if o.zone else (o.territory or "")
 

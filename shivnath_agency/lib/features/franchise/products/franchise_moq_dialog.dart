@@ -117,9 +117,10 @@ class _FranchiseMoqDialogState extends State<FranchiseMoqDialog> {
           maxWidth: 720,
           maxHeight: screenH > 100 ? (screenH - (isShort ? 24.0 : 64.0)).clamp(220.0, 680.0) : 680.0,
         ),
-        child: Padding(
+        child: SingleChildScrollView(
           padding: EdgeInsets.all(isShort ? 10.0 : (isCompact ? 14.0 : 20.0)),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
@@ -158,17 +159,22 @@ class _FranchiseMoqDialogState extends State<FranchiseMoqDialog> {
               ),
               const Divider(height: 28),
               if (_loading)
-                const Expanded(child: Center(child: CircularProgressIndicator()))
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 48),
+                  child: Center(child: CircularProgressIndicator()),
+                )
               else if (_products.isEmpty)
-                const Expanded(
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 48),
                   child: Center(
                     child: Text('No active products found.', style: TextStyle(color: Color(0xFF64748B))),
                   ),
                 )
               else
-                Expanded(
-                  child: ListView.separated(
-                    itemCount: _products.length,
+                ListView.separated(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: _products.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 12),
                     itemBuilder: (ctx, idx) {
                       final p = _products[idx];
@@ -363,7 +369,6 @@ class _FranchiseMoqDialogState extends State<FranchiseMoqDialog> {
                       );
                     },
                   ),
-                ),
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,

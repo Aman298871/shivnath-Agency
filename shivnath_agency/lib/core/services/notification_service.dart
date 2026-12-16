@@ -786,6 +786,27 @@ class NotificationService with WidgetsBindingObserver {
       return;
     }
 
+    // 1b. Direct deep-link to Custom Pack Requests / Quotations
+    final eventType = (data['event_type'] ?? '').toString().toLowerCase();
+    final rawCustomReqId = data['custom_request_id'] ?? data['customRequestId'];
+    if (screen == 'admin_custom_pack' ||
+        screen == 'customer_custom_pack' ||
+        eventType.contains('custom_pack') ||
+        eventType.contains('custom_quotation') ||
+        notifType.contains('custom_pack') ||
+        notifType.contains('custom_quotation')) {
+      final parsedReqId = int.tryParse(rawCustomReqId?.toString() ?? '');
+      final args = parsedReqId != null ? {'customRequestId': parsedReqId} : null;
+      if (userRole == 'admin' || userRole == 'super_admin') {
+        nav.pushNamed(AppRoutes.adminCustomPack, arguments: args);
+      } else if (userRole == 'customer') {
+        nav.pushNamed(AppRoutes.customerCustomPack, arguments: args);
+      } else {
+        nav.pushNamed(AppRoutes.splash);
+      }
+      return;
+    }
+
     // 2. Direct deep-link to Quotations
     if (screen.contains('quotation') || notifType.contains('quotation')) {
       if (userRole == 'admin' || userRole == 'super_admin') {
@@ -799,7 +820,6 @@ class NotificationService with WidgetsBindingObserver {
     }
 
     // 2b. Direct deep-link to Admin Leads / Website Enquiries
-    final eventType = (data['event_type'] ?? '').toString().toLowerCase();
     final rawLeadId = data['lead_id'] ?? data['entity_id'] ?? data['reference_id'];
     if (eventType == 'new_lead' ||
         screen == 'admin_leads' ||

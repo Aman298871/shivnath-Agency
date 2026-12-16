@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Search, SlidersHorizontal, X } from 'lucide-react';
 import { storeApi } from '../services/storeApi';
@@ -10,6 +10,7 @@ export default function ProductsPage() {
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchInput, setSearchInput] = useState(searchParams.get('search') || '');
+  const requestSeqRef = useRef(0);
 
   const activeCategoryId = searchParams.get('category_id') || '';
   const activeSearch = searchParams.get('search') || '';
@@ -22,20 +23,25 @@ export default function ProductsPage() {
     const trimmed = searchInput.trim();
     if (trimmed === activeSearch.trim()) return;
     const timer = setTimeout(() => {
-      const next = new URLSearchParams(searchParams);
-      if (trimmed) next.set('search', trimmed);
-      else next.delete('search');
-      setSearchParams(next, { replace: true });
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (trimmed) next.set('search', trimmed);
+          else next.delete('search');
+          return next;
+        },
+        { replace: true }
+      );
     }, 300);
     return () => clearTimeout(timer);
-  }, [searchInput, activeSearch, searchParams, setSearchParams]);
+  }, [searchInput, activeSearch, setSearchParams]);
 
   useEffect(() => {
     storeApi.getCategories().then(setCategories).catch(() => {});
   }, []);
 
   useEffect(() => {
-    let active = true;
+    const reqId = ++requestSeqRef.current;
     setLoading(true);
     const params = {};
     if (activeCategoryId) params.category_id = activeCategoryId;
@@ -44,33 +50,37 @@ export default function ProductsPage() {
     storeApi
       .getProducts(params)
       .then((list) => {
-        if (active) setProducts(list);
+        if (reqId === requestSeqRef.current) setProducts(list);
       })
       .catch(() => {
-        if (active) setProducts([]);
+        if (reqId === requestSeqRef.current) setProducts([]);
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (reqId === requestSeqRef.current) setLoading(false);
       });
-
-    return () => {
-      active = false;
-    };
   }, [activeCategoryId, activeSearch]);
 
   const handleFilterSubmit = (e) => {
     e.preventDefault();
-    const next = new URLSearchParams(searchParams);
-    if (searchInput.trim()) next.set('search', searchInput.trim());
-    else next.delete('search');
-    setSearchParams(next);
+    const trimmed = searchInput.trim();
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (trimmed) next.set('search', trimmed);
+      else next.delete('search');
+      return next;
+    });
   };
 
   const selectCategory = (catId) => {
-    const next = new URLSearchParams(searchParams);
-    if (catId) next.set('category_id', String(catId));
-    else next.delete('category_id');
-    setSearchParams(next);
+    const trimmed = searchInput.trim();
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (catId) next.set('category_id', String(catId));
+      else next.delete('category_id');
+      if (trimmed) next.set('search', trimmed);
+      else next.delete('search');
+      return next;
+    });
   };
 
   return (

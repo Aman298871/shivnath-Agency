@@ -17,9 +17,7 @@ export default function CheckoutPage() {
   const [address, setAddress] = useState('');
   const [suggestions, setSuggestions] = useState([]);
 
-  const [franchises, setFranchises] = useState([]);
-  const [selectedFranchiseId, setSelectedFranchiseId] = useState('');
-  const [paymentMode, setPaymentMode] = useState('RAZORPAY');
+  const [paymentMode] = useState('RAZORPAY');
   const [razorpayStatus, setRazorpayStatus] = useState(null);
   const [companyProfile, setCompanyProfile] = useState(null);
 
@@ -46,31 +44,11 @@ export default function CheckoutPage() {
     setAddress(user.profile?.address || user.address || '');
   }, [user]);
 
-  // Load company GST config, Razorpay status, and zone-eligible franchises
+  // Load company GST config and Razorpay status
   useEffect(() => {
     storeApi.getCompanyProfile().then(setCompanyProfile).catch(() => {});
     storeApi.getRazorpayStatus().then(setRazorpayStatus).catch(() => {});
   }, []);
-
-  useEffect(() => {
-    if (!user) return;
-    const tInfo = user.territory_info || {};
-    storeApi
-      .getEligibleFranchises({
-        territory_id: tInfo.territory_id || user.territory_id || '',
-        zone_id: tInfo.zone_id || user.zone_id || '',
-        district: tInfo.district || user.district || '',
-        city: city || user.profile?.city || 'Raipur',
-      })
-      .then((res) => {
-        const list = Array.isArray(res?.franchises) ? res.franchises : [];
-        setFranchises(list);
-        if (list.length > 0 && !selectedFranchiseId) {
-          // Keep Direct/Razorpay default unless user picks Franchise Pay on Delivery
-        }
-      })
-      .catch(() => setFranchises([]));
-  }, [user, city, selectedFranchiseId]);
 
   // Calculate delivery fee from backend
   useEffect(() => {
@@ -156,11 +134,6 @@ export default function CheckoutPage() {
       return;
     }
 
-    if (paymentMode === 'FRANCHISE_COLLECTION' && !selectedFranchiseId) {
-      setError('Please select a serviceable franchise partner for Pay on Delivery.');
-      return;
-    }
-
     for (const item of items) {
       const info = resolveProductMoqInfo(item.product, packagingRules);
       if (item.quantity < info.required_min_units) {
@@ -171,11 +144,6 @@ export default function CheckoutPage() {
 
     setSubmitting(true);
     try {
-      const isFranchiseCollection = paymentMode === 'FRANCHISE_COLLECTION';
-      const selectedFranchise = franchises.find(
-        (f) => String(f.id) === String(selectedFranchiseId)
-      );
-
       const orderPayload = {
         customer_name: customerName.trim(),
         phone: phone.trim(),
@@ -194,11 +162,12 @@ export default function CheckoutPage() {
         idempotency_key: idempotencyKey,
         status: 'order_placement',
         payment: 'pending',
-        payment_mode: paymentMode,
-        serving_franchise_id: isFranchiseCollection ? Number(selectedFranchiseId) : null,
-        franchise: isFranchiseCollection
-          ? selectedFranchise?.business_name || 'Franchise Partner'
-          : 'Water Wala Website (waterwala.com)',
+        payment_mode: 'RAZORPAY',
+        order_source: 'WEBSITE',
+        source_channel: 'WATERWALA_WEBSITE',
+        source_domain: 'waterwala.com',
+        serving_franchise_id: null,
+        franchise: 'Water Wala Website (waterwala.com)',
       };
 
       const created = await storeApi.createOrder(orderPayload);
@@ -447,61 +416,10 @@ export default function CheckoutPage() {
                 <p className="mt-0.5 text-xs text-slate-500">
                   {razorpayStatus?.configured === false
                     ? 'Razorpay gateway is currently not configured on this environment.'
-                    : 'Secure server-verified online payment.'}
+                    : 'Secure server-verified online payment (Admin central fulfillment).'}
                 </p>
               </div>
             </label>
-
-            {franchises.length > 0 && (
-              <div className="rounded-xl border border-slate-200 p-4 space-y-3">
-                <label className="flex cursor-pointer items-start gap-3">
-                  <input
-                    type="radio"
-                    name="payment_mode"
-                    value="FRANCHISE_COLLECTION"
-                    checked={paymentMode === 'FRANCHISE_COLLECTION'}
-                    onChange={() => {
-                      setPaymentMode('FRANCHISE_COLLECTION');
-                      if (!selectedFranchiseId && franchises[0]) {
-                        setSelectedFranchiseId(String(franchises[0].id));
-                      }
-                    }}
-                    className="mt-1 h-4 w-4"
-                  />
-                  <div className="flex-1">
-                    <div className="font-bold text-slate-900">
-                      Pay on Delivery to Local Franchise Partner
-                    </div>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      Available only when fulfilled by a serviceable franchise in your zone.
-                    </p>
-                  </div>
-                </label>
-
-                {paymentMode === 'FRANCHISE_COLLECTION' && (
-                  <div>
-                    <label
-                      htmlFor="chk-franchise"
-                      className="block text-xs font-semibold text-slate-700"
-                    >
-                      Select Serviceable Franchise
-                    </label>
-                    <select
-                      id="chk-franchise"
-                      value={selectedFranchiseId}
-                      onChange={(e) => setSelectedFranchiseId(e.target.value)}
-                      className="mt-1 w-full min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
-                    >
-                      {franchises.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.business_name} {f.city ? `(${f.city})` : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-              </div>
-            )}
           </fieldset>
         </div>
 

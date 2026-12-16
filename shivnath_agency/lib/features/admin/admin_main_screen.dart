@@ -31,6 +31,7 @@ import 'package:shivnath_agency/features/admin/reports/admin_reports_screen.dart
 import 'chat/admin_chatbot_management_screen.dart';
 import 'chat/admin_chat_conversations_screen.dart';
 import 'chat/admin_quotations_screen.dart';
+import 'orders/admin_custom_pack_requests_screen.dart';
 import 'users/admin_users_screen.dart';
 import 'users/admin_management_tab.dart';
 import 'dashboard/admin_performance_screen.dart';
@@ -595,6 +596,7 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
             user.hasPermission('chatbot', 'view') ||
             user.hasPermission('settings', 'view');
       case 11: // Quotations
+      case 26: // Custom Pack Requests
         return user.hasPermission('quotations', 'view') ||
             user.hasPermission('billing', 'view') ||
             user.hasPermission('orders', 'view');
@@ -826,6 +828,11 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
         title: 'Quotations',
         icon: Icons.request_quote_outlined,
       ));
+      items.add(const _AdminMenuItem(
+        index: 26,
+        title: 'Custom Pack Requests',
+        icon: Icons.workspace_premium_outlined,
+      ));
     }
     if (_canAccessIndex(13)) {
       items.add(const _AdminMenuItem(
@@ -935,6 +942,9 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
 
       case 11:
         return const AdminQuotationsScreen();
+
+      case 26:
+        return const AdminCustomPackRequestsScreen();
 
       // case 12:
       //   // Commented out per client request (can be re-enabled in future if needed):
@@ -2012,6 +2022,9 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
 
       case 25:
         return 'Stock In / Out (Aaya / Gaya)';
+
+      case 26:
+        return 'Custom Pack Requests';
 
       default:
         return 'Admin';

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+aimport 'package:flutter/material.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/repositories/app_repositories.dart';
 import '../../core/widgets/support_desk_modal.dart';
@@ -945,25 +945,29 @@ class _InfoRow
         vertical: 17,
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
+            flex: 4,
             child: Text(
               title,
-              style:
-                  const TextStyle(
+              style: const TextStyle(
                 fontSize: 13,
-                fontWeight:
-                    FontWeight.w600,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ),
-          Text(
-            value,
-            style:
-                const TextStyle(
-              fontSize: 12,
-              color:
-                  Color(0xFF64748B),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 6,
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              softWrap: true,
+              style: const TextStyle(
+                fontSize: 12,
+                color: Color(0xFF64748B),
+              ),
             ),
           ),
         ],

@@ -675,23 +675,28 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.notifications_active_rounded,
-                    color: Color(0xFFD97706),
-                    size: 20,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Actionable Pending Orders (${_pendingOrders.length})',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 15,
-                      color: Color(0xFF92400E),
+              Expanded(
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.notifications_active_rounded,
+                      color: Color(0xFFD97706),
+                      size: 20,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        'Actionable Pending Orders (${_pendingOrders.length})',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15,
+                          color: Color(0xFF92400E),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
               if (widget.onOpenOrders != null)
                 TextButton(
@@ -762,14 +767,18 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              code,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 13,
-                                color: Color(0xFF0284C7),
+                            Expanded(
+                              child: Text(
+                                code,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13,
+                                  color: Color(0xFF0284C7),
+                                ),
                               ),
                             ),
+                            const SizedBox(width: 6),
                             AppStatusBadge.order(
                               ord['raw_status'] ?? ord['status'],
                               fontSize: 9,
@@ -922,6 +931,7 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               const Expanded(
+                flex: 3,
                 child: Text(
                   'Quick Operations',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
@@ -929,12 +939,17 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                'Direct Access',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: Colors.grey.shade500,
-                  fontWeight: FontWeight.w600,
+              Flexible(
+                flex: 2,
+                child: Text(
+                  'Direct Access',
+                  textAlign: TextAlign.right,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: Colors.grey.shade500,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],
@@ -947,11 +962,13 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
               final crossAxisCount = isVerySmall
                   ? 1
                   : (isNarrow ? 2 : (desktop ? 4 : 3));
-              final childAspectRatio = isVerySmall
+              final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.5);
+              final baseAspect = isVerySmall
                   ? 3.8
                   : (isNarrow
                         ? (constraints.maxWidth < 380 ? 2.1 : 2.4)
                         : (desktop && constraints.maxWidth < 900 ? 2.1 : 2.7));
+              final childAspectRatio = baseAspect / textScale;
 
               return GridView.builder(
                 shrinkWrap: true,
@@ -1147,11 +1164,13 @@ class _FranchiseDashboardScreenState extends State<FranchiseDashboardScreen> {
                           final crossAxisCount = isVerySmall
                               ? 1
                               : (constraints.maxWidth >= 900 ? 4 : 2);
-                          final childAspectRatio = isVerySmall
+                          final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.5);
+                          final baseAspect = isVerySmall
                               ? 3.2
                               : (constraints.maxWidth >= 900
                                     ? 2.1
                                     : (constraints.maxWidth < 380 ? 1.4 : 1.7));
+                          final childAspectRatio = baseAspect / textScale;
 
                           return GridView.count(
                             shrinkWrap: true,
@@ -1494,16 +1513,21 @@ class _InfoRow extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 13,
-              color: Color(0xFF64748B),
-              fontWeight: FontWeight.w500,
+          Flexible(
+            flex: 4,
+            child: Text(
+              label,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 13,
+                color: Color(0xFF64748B),
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ),
           const SizedBox(width: 8),
           Expanded(
+            flex: 6,
             child: Text(
               value,
               textAlign: TextAlign.end,
@@ -1674,25 +1698,29 @@ class _AuthoritativeTerritoryCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isAssigned
-                        ? const Color(0xFFDCFCE7)
-                        : const Color(0xFFFEF3C7),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    isAssigned ? 'ASSIGNED' : 'UNASSIGNED',
-                    style: TextStyle(
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
                       color: isAssigned
-                          ? const Color(0xFF15803D)
-                          : const Color(0xFFB45309),
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
+                          ? const Color(0xFFDCFCE7)
+                          : const Color(0xFFFEF3C7),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      isAssigned ? 'ASSIGNED' : 'UNASSIGNED',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: isAssigned
+                            ? const Color(0xFF15803D)
+                            : const Color(0xFFB45309),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
                 ),
@@ -1755,7 +1783,13 @@ class _AuthoritativeTerritoryCard extends StatelessWidget {
                     ),
                   ),
                   icon: const Icon(Icons.add_location_alt_outlined, size: 18),
-                  label: const Text('Complete Initial Territory Assignment'),
+                  label: const Flexible(
+                    child: Text(
+                      'Complete Initial Territory Assignment',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                   onPressed: onSetupTerritory,
                 ),
               ),

@@ -127,35 +127,43 @@ class _CustomerNotificationsScreenState
                             valueColor:
                                 AlwaysStoppedAnimation<Color>(Color(0xFF0284C7)),
                           ),
-                        SizedBox(
-                          height: MediaQuery.of(context).size.height * 0.6,
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: MediaQuery.of(context).size.height * 0.5,
+                          ),
                           child: Center(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  Icons.notifications_none_rounded,
-                                  size: 64,
-                                  color: Colors.grey.shade400,
-                                ),
-                                const SizedBox(height: 12),
-                                const Text(
-                                  'No notifications',
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w600,
-                                    color: Color(0xFF64748B),
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.notifications_none_rounded,
+                                    size: 64,
+                                    color: Colors.grey.shade400,
                                   ),
-                                ),
-                                const SizedBox(height: 6),
-                                const Text(
-                                  'Updates on your stock, daily deliveries, and orders will appear here.',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: Color(0xFF94A3B8),
+                                  const SizedBox(height: 12),
+                                  const Text(
+                                    'No notifications',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF64748B),
+                                    ),
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(height: 6),
+                                  const Text(
+                                    'Updates on your stock, daily deliveries, and orders will appear here.',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Color(0xFF94A3B8),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),

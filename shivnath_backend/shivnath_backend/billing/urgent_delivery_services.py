@@ -158,9 +158,18 @@ def calculate_urgent_delivery_fee(user, dest_latitude=None, dest_longitude=None,
     ref_lng = getattr(prof, 'registered_longitude', None) if prof else None
 
     if ref_lat is None or ref_lng is None:
-        raise ValueError(
-            "Registered delivery GPS location is required for urgent delivery. Please confirm your registered location first."
-        )
+        if dest_latitude is not None and dest_longitude is not None:
+            ref_lat, ref_lng = dest_latitude, dest_longitude
+        else:
+            # Website / text-address checkout without GPS coordinates: apply base urgent fee without blocking
+            base_fee = Decimal(str(getattr(cfg, 'base_fee', None) or getattr(cfg, 'surcharge', None) or 0))
+            return {
+                'urgent_fee': base_fee.quantize(Decimal('0.01')),
+                'surcharge': base_fee.quantize(Decimal('0.01')),
+                'slab_label': 'Priority Delivery (Text Address)',
+                'rule_id': None,
+                'distance_km': 0.0,
+            }
 
     ref_lat_d, ref_lng_d = validate_gps_coords(ref_lat, ref_lng, "registered GPS location")
 

@@ -260,14 +260,17 @@ class _FranchiseDocumentsScreenState extends State<FranchiseDocumentsScreen> {
                 : const Color(0xFFD97706),
           ),
           const SizedBox(width: 5),
-          Text(
-            status,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: isVerified
-                  ? const Color(0xFF15803D)
-                  : const Color(0xFFB45309),
+          Flexible(
+            child: Text(
+              status,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: isVerified
+                    ? const Color(0xFF15803D)
+                    : const Color(0xFFB45309),
+              ),
             ),
           ),
         ],
@@ -289,14 +292,16 @@ class _FranchiseDocumentsScreenState extends State<FranchiseDocumentsScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (bCtx) => StatefulBuilder(
-        builder: (bCtx, setModalState) => Padding(
-          padding: EdgeInsets.only(
-            left: 20,
-            right: 20,
-            top: 20,
-            bottom: MediaQuery.of(bCtx).viewInsets.bottom + 24,
-          ),
-          child: SingleChildScrollView(
+        builder: (bCtx, setModalState) => SafeArea(
+          top: false,
+          child: Padding(
+            padding: EdgeInsets.only(
+              left: 20,
+              right: 20,
+              top: 20,
+              bottom: MediaQuery.of(bCtx).viewInsets.bottom + 24,
+            ),
+            child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -570,8 +575,9 @@ class _FranchiseDocumentsScreenState extends State<FranchiseDocumentsScreen> {
           ),
         ),
       ),
-    ),
-  );
+        ),
+      ),
+    );
   }
 
   @override
@@ -606,23 +612,26 @@ class _FranchiseDocumentsScreenState extends State<FranchiseDocumentsScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Franchise Documents & KYC',
-                                style: TextStyle(
-                                  fontSize: 28,
-                                  fontWeight: FontWeight.w800,
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Franchise Documents & KYC',
+                                  style: TextStyle(
+                                    fontSize: 28,
+                                    fontWeight: FontWeight.w800,
+                                  ),
                                 ),
-                              ),
-                              SizedBox(height: 4),
-                              Text(
-                                'Manage verified compliance certificates, licenses and agreements.',
-                                style: TextStyle(color: Color(0xFF64748B)),
-                              ),
-                            ],
+                                SizedBox(height: 4),
+                                Text(
+                                  'Manage verified compliance certificates, licenses and agreements.',
+                                  style: TextStyle(color: Color(0xFF64748B)),
+                                ),
+                              ],
+                            ),
                           ),
+                          const SizedBox(width: 12),
                           ElevatedButton.icon(
                             onPressed: _openUploadDialog,
                             icon: const Icon(Icons.upload_file_rounded),
@@ -633,106 +642,107 @@ class _FranchiseDocumentsScreenState extends State<FranchiseDocumentsScreen> {
                       const SizedBox(height: 22),
                     ],
 
-                    GridView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: _documents.length,
-                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: desktop ? 2 : 1,
-                        mainAxisSpacing: 14,
-                        crossAxisSpacing: 14,
-                        childAspectRatio: desktop ? 3.4 : 2.7,
-                      ),
-                      itemBuilder: (context, index) {
-                        final doc = _documents[index];
-
-                        return Material(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(14),
-                          child: InkWell(
-                            onTap: () => _viewDocument(doc),
-                            borderRadius: BorderRadius.circular(14),
-                            child: Container(
-                              padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(
+                    LayoutBuilder(
+                      builder: (context, box) {
+                        final cols = desktop ? 2 : 1;
+                        final spacing = 14.0;
+                        final cardWidth = (box.maxWidth - (cols - 1) * spacing) / cols;
+                        return Wrap(
+                          spacing: spacing,
+                          runSpacing: spacing,
+                          children: _documents.map((doc) {
+                            return SizedBox(
+                              width: cardWidth,
+                              child: Material(
+                                color: Colors.white,
                                 borderRadius: BorderRadius.circular(14),
-                                border: Border.all(
-                                  color: const Color(0xFFE5E7EB),
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 48,
-                                    height: 48,
+                                child: InkWell(
+                                  onTap: () => _viewDocument(doc),
+                                  borderRadius: BorderRadius.circular(14),
+                                  child: Container(
+                                    padding: const EdgeInsets.all(16),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFFE0F2FE),
-                                      borderRadius: BorderRadius.circular(12),
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: const Color(0xFFE5E7EB),
+                                      ),
                                     ),
-                                    child: const Icon(
-                                      Icons.description_outlined,
-                                      color: Color(0xFF0284C7),
-                                      size: 24,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 14),
-                                  Expanded(
-                                    child: Column(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
+                                    child: Row(
                                       children: [
-                                        Text(
-                                          doc['title'] as String,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 14,
+                                        Container(
+                                          width: 48,
+                                          height: 48,
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFE0F2FE),
+                                            borderRadius: BorderRadius.circular(12),
                                           ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          doc['filename'] as String,
-                                          style: const TextStyle(
-                                            fontSize: 11,
-                                            color: Color(0xFF64748B),
+                                          child: const Icon(
+                                            Icons.description_outlined,
+                                            color: Color(0xFF0284C7),
+                                            size: 24,
                                           ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
                                         ),
-                                        const SizedBox(height: 6),
-                                        Row(
-                                          children: [
-                                            _statusBadge(
-                                              doc['status'] as String,
-                                            ),
-                                            const SizedBox(width: 8),
-                                            Text(
-                                              doc['date'] as String,
-                                              style: const TextStyle(
-                                                fontSize: 10,
-                                                color: Color(0xFF94A3B8),
+                                        const SizedBox(width: 14),
+                                        Expanded(
+                                          child: Column(
+                                            mainAxisAlignment: MainAxisAlignment.center,
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                doc['title'] as String,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 14,
+                                                ),
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
                                               ),
-                                            ),
-                                          ],
+                                              const SizedBox(height: 3),
+                                              Text(
+                                                doc['filename'] as String,
+                                                style: const TextStyle(
+                                                  fontSize: 11,
+                                                  color: Color(0xFF64748B),
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                              const SizedBox(height: 6),
+                                              Wrap(
+                                                spacing: 8,
+                                                runSpacing: 4,
+                                                crossAxisAlignment: WrapCrossAlignment.center,
+                                                children: [
+                                                  _statusBadge(
+                                                    doc['status'] as String,
+                                                  ),
+                                                  Text(
+                                                    doc['date'] as String,
+                                                    style: const TextStyle(
+                                                      fontSize: 10,
+                                                      color: Color(0xFF94A3B8),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        IconButton(
+                                          tooltip: 'View Document Details',
+                                          onPressed: () => _viewDocument(doc),
+                                          icon: const Icon(
+                                            Icons.visibility_outlined,
+                                            color: Color(0xFF0284C7),
+                                          ),
                                         ),
                                       ],
                                     ),
                                   ),
-                                  IconButton(
-                                    tooltip: 'View Document Details',
-                                    onPressed: () => _viewDocument(doc),
-                                    icon: const Icon(
-                                      Icons.visibility_outlined,
-                                      color: Color(0xFF0284C7),
-                                    ),
-                                  ),
-                                ],
+                                ),
                               ),
-                            ),
-                          ),
+                            );
+                          }).toList(),
                         );
                       },
                     ),
@@ -742,13 +752,18 @@ class _FranchiseDocumentsScreenState extends State<FranchiseDocumentsScreen> {
                     if (!desktop)
                       SizedBox(
                         width: double.infinity,
-                        height: 46,
-                        child: OutlinedButton.icon(
-                          onPressed: _openUploadDialog,
-                          icon: const Icon(Icons.upload_file_rounded),
-                          label: const Text(
-                            'Upload New Document',
-                            style: TextStyle(fontWeight: FontWeight.w700),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 46),
+                          child: OutlinedButton.icon(
+                            onPressed: _openUploadDialog,
+                            icon: const Icon(Icons.upload_file_rounded),
+                            label: const Flexible(
+                              child: Text(
+                                'Upload New Document',
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                            ),
                           ),
                         ),
                       ),

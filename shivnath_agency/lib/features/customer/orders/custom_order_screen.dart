@@ -1,10 +1,13 @@
 import 'dart:convert';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/services/api_client.dart';
 import '../../../core/services/session_service.dart';
 import '../../../core/theme/brand_colors.dart';
+import 'customer_custom_requests_screen.dart';
 
 class CustomOrderScreen extends StatefulWidget {
   const CustomOrderScreen({super.key});
@@ -36,6 +39,9 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
   final _instructionsCtrl = TextEditingController();
   final _addressCtrl = TextEditingController();
   final _cityCtrl = TextEditingController(text: 'Raipur');
+  PlatformFile? _artworkFile;
+  final String _idempotencyKey =
+      'cust_req_${DateTime.now().millisecondsSinceEpoch}';
 
   @override
   void initState() {
@@ -103,6 +109,18 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
     }
   }
 
+  Future<void> _pickArtwork() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['png', 'jpg', 'jpeg', 'pdf'],
+      );
+      if (result != null && result.files.isNotEmpty) {
+        setState(() => _artworkFile = result.files.first);
+      }
+    } catch (_) {}
+  }
+
   Future<void> _submitCustomOrder() async {
     if (_submitting) return;
     if (_pkgNameCtrl.text.trim().isEmpty) {
@@ -122,42 +140,80 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
         return;
       }
       final upb = (_selectedPackage?['units_per_peti'] as num?)?.toInt() ?? 24;
-      final res = await ApiClient.post(
-        Uri.parse('${AppConstants.apiBaseUrl}/api/orders/custom-order/'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({
-          if (_selectedPackage?['product_id'] != null) 'product_id': _selectedPackage!['product_id'],
-          'package_name': _pkgNameCtrl.text.trim(),
-          'bottle_size': _selectedSize,
-          'bottle_type': _selectedType,
-          'label_requirement': _selectedLabel,
-          'packaging_type': _selectedPackaging,
-          'units_per_peti': upb,
-          'peti_quantity': _petiQty,
-          'printing_requirement': _printingCtrl.text.trim(),
-          'special_instructions': _instructionsCtrl.text.trim(),
-          'delivery_address': _addressCtrl.text.trim(),
-          'city': _cityCtrl.text.trim(),
-        }),
-      );
+      final uri = Uri.parse('${AppConstants.apiBaseUrl}/api/orders/custom-order/');
+      late http.Response res;
+
+      if (_artworkFile != null && _artworkFile!.path != null) {
+        final req = http.MultipartRequest('POST', uri);
+        req.headers['Authorization'] = 'Bearer $token';
+        if (_selectedPackage?['product_id'] != null) {
+          req.fields['product_id'] = _selectedPackage!['product_id'].toString();
+        }
+        req.fields['idempotency_key'] = _idempotencyKey;
+        req.fields['package_name'] = _pkgNameCtrl.text.trim();
+        req.fields['bottle_size'] = _selectedSize;
+        req.fields['bottle_type'] = _selectedType;
+        req.fields['label_requirement'] = _selectedLabel;
+        req.fields['packaging_type'] = _selectedPackaging;
+        req.fields['units_per_peti'] = upb.toString();
+        req.fields['peti_quantity'] = _petiQty.toString();
+        req.fields['printing_requirement'] = _printingCtrl.text.trim();
+        req.fields['special_instructions'] = _instructionsCtrl.text.trim();
+        req.fields['delivery_address'] = _addressCtrl.text.trim();
+        req.fields['city'] = _cityCtrl.text.trim();
+        req.files.add(await http.MultipartFile.fromPath('reference_image', _artworkFile!.path!));
+        final streamed = await req.send();
+        res = await http.Response.fromStream(streamed);
+      } else {
+        res = await ApiClient.post(
+          uri,
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode({
+            if (_selectedPackage?['product_id'] != null) 'product_id': _selectedPackage!['product_id'],
+            'idempotency_key': _idempotencyKey,
+            'package_name': _pkgNameCtrl.text.trim(),
+            'bottle_size': _selectedSize,
+            'bottle_type': _selectedType,
+            'label_requirement': _selectedLabel,
+            'packaging_type': _selectedPackaging,
+            'units_per_peti': upb,
+            'peti_quantity': _petiQty,
+            'printing_requirement': _printingCtrl.text.trim(),
+            'special_instructions': _instructionsCtrl.text.trim(),
+            'delivery_address': _addressCtrl.text.trim(),
+            'city': _cityCtrl.text.trim(),
+          }),
+        );
+      }
+
       final data = jsonDecode(res.body);
-      if (res.statusCode == 201 && data['success'] == true) {
+      if ((res.statusCode == 201 || res.statusCode == 200) && data['success'] == true) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: const Color(0xFF15803D),
-            content: Text(data['message']?.toString() ?? 'Custom order submitted!'),
+            content: Text(data['message']?.toString() ?? 'Custom pack request submitted!'),
           ),
         );
-        Navigator.pop(context, true);
+        if (data['is_quotation_request'] == true) {
+          final reqId = data['request_id'] as int?;
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(
+              builder: (_) => CustomerCustomRequestsScreen(initialRequestId: reqId),
+            ),
+          );
+        } else {
+          Navigator.pop(context, true);
+        }
       } else {
         setState(() => _error = data['error']?.toString() ?? data['message']?.toString() ?? 'Submission failed.');
       }
     } catch (e) {
-      setState(() => _error = 'Network error while submitting custom order.');
+      setState(() => _error = 'Network error while submitting custom pack request.');
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -172,7 +228,19 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Custom Package Order (Peti)'),
+        title: const Text('Custom Package Request'),
+        actions: [
+          TextButton.icon(
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const CustomerCustomRequestsScreen()),
+              );
+            },
+            icon: const Icon(Icons.request_quote_outlined, size: 18, color: Colors.white),
+            label: const Text('My Requests', style: TextStyle(color: Colors.white)),
+          ),
+        ],
         backgroundColor: BrandColors.primaryBlue,
         foregroundColor: Colors.white,
       ),
@@ -344,6 +412,17 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: _pickArtwork,
+                    icon: const Icon(Icons.upload_file_rounded),
+                    label: Text(
+                      _artworkFile != null
+                          ? 'Artwork: ${_artworkFile!.name}'
+                          : 'Attach Brand Logo / Artwork (Optional)',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   TextField(
                     controller: _instructionsCtrl,
                     maxLines: 2,
@@ -404,7 +483,13 @@ class _CustomOrderScreenState extends State<CustomOrderScreen> {
                       ),
                       onPressed: _submitting ? null : _submitCustomOrder,
                       icon: const Icon(Icons.send_rounded),
-                      label: Text(_submitting ? 'Submitting...' : 'Submit Custom Order ($_petiQty Peti)'),
+                      label: Text(
+                        _submitting
+                            ? 'Submitting...'
+                            : subtotal == null
+                                ? 'Submit Custom Pack Request ($_petiQty Peti)'
+                                : 'Submit Custom Order ($_petiQty Peti)',
+                      ),
                     ),
                   ),
                 ],

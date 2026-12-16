@@ -206,7 +206,7 @@ class _AdminCustomPackRequestsScreenState
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16),
               itemCount: _filters.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
               itemBuilder: (ctx, idx) {
                 final f = _filters[idx];
                 final selected = _statusFilter == f.$1;
@@ -251,7 +251,7 @@ class _AdminCustomPackRequestsScreenState
                             child: ListView.separated(
                               padding: const EdgeInsets.all(16),
                               itemCount: _requests.length,
-                              separatorBuilder: (_, __) =>
+                              separatorBuilder: (_, _) =>
                                   const SizedBox(height: 10),
                               itemBuilder: (ctx, idx) {
                                 final r = _requests[idx];

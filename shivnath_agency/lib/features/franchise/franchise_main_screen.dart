@@ -762,32 +762,38 @@ class _FranchiseMainScreenState extends State<FranchiseMainScreen> {
 
             const SizedBox(width: 11),
 
-            const Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Franchise Portal',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF111827),
+            const Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Franchise Portal',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF111827),
+                    ),
                   ),
-                ),
-                SizedBox(height: 2),
-                Text(
-                  'Manage orders, payments and franchise operations',
-                  style: TextStyle(fontSize: 9, color: Color(0xFF94A3B8)),
-                ),
-              ],
+                  SizedBox(height: 2),
+                  Text(
+                    'Manage orders, payments and franchise operations',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 9, color: Color(0xFF94A3B8)),
+                  ),
+                ],
+              ),
             ),
 
-            const Spacer(),
+            const SizedBox(width: 12),
 
-            SizedBox(
-              width: 280,
-              height: 42,
-              child: TextField(
+            Flexible(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 260),
+                child: SizedBox(
+                  height: 42,
+                  child: TextField(
                 decoration: InputDecoration(
                   hintText: 'Search orders, products...',
                   hintStyle: const TextStyle(fontSize: 12),
@@ -802,6 +808,8 @@ class _FranchiseMainScreenState extends State<FranchiseMainScreen> {
                   focusedBorder: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(10),
                     borderSide: const BorderSide(color: Color(0xFF0EA5E9)),
+                  ),
+                ),
                   ),
                 ),
               ),

@@ -32,6 +32,31 @@ from products.models import Product
 
 logger = logging.getLogger(__name__)
 
+ADMIN_ONLY_ORDER_SOURCES = (
+    'DIRECT_COMPANY',
+    'ADMIN_DIRECT',
+    'WEBSITE',
+    'WATER_WALLET',
+    'WATER_WALLET_REDEMPTION',
+)
+
+
+def _franchise_owns_order(user, fp, order):
+    """
+    Franchise users may access/manage only orders explicitly served by their
+    own FranchiseProfile (never Admin-created DIRECT_COMPANY, WEBSITE,
+    WATER_WALLET, or another franchise's orders).
+    """
+    if not fp:
+        return False
+    if getattr(order, 'order_source', '') in ADMIN_ONLY_ORDER_SOURCES:
+        return False
+    return order.serving_franchise_id == fp.id or (
+        order.created_by_id == user.id
+        and order.serving_franchise_id is None
+        and getattr(order, 'order_source', '') == 'FRANCHISE'
+    )
+
 
 # =========================================================
 # ORDER LIST + CREATE
@@ -76,9 +101,8 @@ class OrderListCreateView(APIView):
             if fp:
                 orders = Order.objects.filter(
                     Q(serving_franchise=fp)
-                    | Q(registered_franchise=fp)
-                    | Q(created_by=user)
-                ).exclude(order_source__in=['WATER_WALLET_REDEMPTION', 'WATER_WALLET']).prefetch_related('items').distinct()
+                    | (Q(created_by=user) & Q(serving_franchise__isnull=True) & Q(order_source='FRANCHISE'))
+                ).exclude(order_source__in=ADMIN_ONLY_ORDER_SOURCES).prefetch_related('items').distinct()
             else:
                 orders = Order.objects.none()
         else:
@@ -177,26 +201,11 @@ class OrderListCreateView(APIView):
         elif order_source_raw == 'WEBSITE':
             order_source = 'WEBSITE'
             if serving_franchise_id:
-                from accounts.models import FranchiseProfile
-                from accounts.services import resolve_serviceable_franchises
-                try:
-                    sf = FranchiseProfile.objects.get(id=serving_franchise_id, status='approved')
-                    if zone:
-                        serv_res = resolve_serviceable_franchises(zone=zone, district=rel.district if rel else None, allow_fallback=True)
-                        allowed_ids = {f['id'] for f in serv_res.get('franchises', [])}
-                        if allowed_ids and sf.id not in allowed_ids:
-                            return Response({
-                                'success': False,
-                                'message': f'Franchise "{sf.business_name}" is not serviceable for your delivery area ({zone.name}).'
-                            }, status=status.HTTP_400_BAD_REQUEST)
-                    serving_franchise = sf
-                except FranchiseProfile.DoesNotExist:
-                    return Response({
-                        'success': False,
-                        'message': 'Selected serving franchise does not exist or is not approved.'
-                    }, status=status.HTTP_400_BAD_REQUEST)
-            else:
-                serving_franchise = None
+                return Response({
+                    'success': False,
+                    'message': 'Website orders are centrally managed by Admin and cannot be assigned to a franchise.'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            serving_franchise = None
         elif order_source_raw in DIRECT_SOURCES or (creator and (creator.is_staff or creator.is_superuser) and not serving_franchise_id):
             order_source = 'DIRECT_COMPANY'
             serving_franchise = None
@@ -386,11 +395,8 @@ class OrderListCreateView(APIView):
                 registered_franchise = None
                 resolved_franchise_name = 'Shivnath Central Admin (Water Wallet)'
             elif order_source == 'WEBSITE':
-                if serving_franchise:
-                    resolved_franchise_name = serving_franchise.business_name
-                else:
-                    serving_franchise = None
-                    resolved_franchise_name = 'Water Wala Website (waterwala.com)'
+                serving_franchise = None
+                resolved_franchise_name = 'Water Wala Website (waterwala.com)'
             elif order_source == 'DIRECT_COMPANY' or not serving_franchise:
                 order_source = 'DIRECT_COMPANY'
                 serving_franchise = None
@@ -1012,8 +1018,7 @@ class OrderDetailView(APIView):
         is_franchise = not is_admin and (role == 'franchise' or bool(getattr(user, 'franchise_profile', None)))
         if is_franchise:
             fp = getattr(user, 'franchise_profile', None)
-            is_assigned = fp and (order.serving_franchise_id == fp.id or order.registered_franchise_id == fp.id or order.created_by_id == user.id)
-            if not is_assigned or order.order_source in ['WATER_WALLET_REDEMPTION', 'WATER_WALLET']:
+            if not _franchise_owns_order(user, fp, order):
                 return Response(
                     {'success': False, 'message': 'You are not authorized to view this order.'},
                     status=status.HTTP_403_FORBIDDEN
@@ -1064,8 +1069,7 @@ class OrderDetailView(APIView):
 
         if is_franchise:
             fp = getattr(user, 'franchise_profile', None)
-            is_assigned = fp and (order.serving_franchise_id == fp.id or order.registered_franchise_id == fp.id or order.created_by_id == user.id)
-            if not is_assigned or order.order_source in ['WATER_WALLET_REDEMPTION', 'WATER_WALLET']:
+            if not _franchise_owns_order(user, fp, order):
                 return Response(
                     {'success': False, 'message': 'You are not authorized to update this order.'},
                     status=status.HTTP_403_FORBIDDEN
@@ -1391,7 +1395,7 @@ class OrderStatusUpdateView(APIView):
             # Franchise must only update orders assigned to them, and NEVER wallet orders
             if role == 'franchise' and not user.is_superuser:
                 fp = getattr(user, 'franchise_profile', None)
-                if not fp or order.serving_franchise_id != fp.id or order.order_source in ['WATER_WALLET_REDEMPTION', 'WATER_WALLET']:
+                if not _franchise_owns_order(user, fp, order):
                     return Response({
                         'success': False,
                         'message': 'You are not authorized to update this order.'
@@ -2662,35 +2666,81 @@ class CustomBrandedOrderRequestView(APIView):
     Customer custom branded order requests:
     Allows customers to submit custom bottle branding & label requests with artwork,
     and allows Admins to review all incoming requests.
+    Franchise users are strictly denied (Admin/Central Plant only).
     """
     permission_classes = [IsAuthenticated]
+    from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def _get_role(self, user):
+        return (getattr(getattr(user, 'profile', None), 'role', '') or '').strip().lower()
+
+    def _is_admin_or_staff(self, user):
+        return bool(user.is_staff or user.is_superuser or self._get_role(user) in ['admin', 'staff'])
 
     def get(self, request):
         user = request.user
-        is_admin_or_staff = user.is_staff or user.is_superuser or getattr(getattr(user, 'profile', None), 'role', '') in ['admin', 'staff']
-        
+        role = self._get_role(user)
+        if role == 'franchise' and not (user.is_staff or user.is_superuser):
+            return Response({
+                'success': False,
+                'message': 'Franchise accounts do not have access to Custom Pack requests.'
+            }, status=status.HTTP_403_FORBIDDEN)
+
+        is_admin_or_staff = self._is_admin_or_staff(user)
         status_filter = request.query_params.get('status', '').strip().lower()
+        q = request.query_params.get('q', '').strip()
 
         if is_admin_or_staff:
-            requests = CustomBrandedOrderRequest.objects.all().select_related('customer', 'customer__profile')
+            requests_qs = CustomBrandedOrderRequest.objects.all().select_related('customer', 'customer__profile')
         else:
-            requests = CustomBrandedOrderRequest.objects.filter(customer=user).select_related('customer', 'customer__profile')
+            requests_qs = CustomBrandedOrderRequest.objects.filter(customer=user).select_related('customer', 'customer__profile')
 
         if status_filter:
-            requests = requests.filter(status=status_filter)
+            requests_qs = requests_qs.filter(status=status_filter)
+        if q:
+            from django.db.models import Q
+            requests_qs = requests_qs.filter(
+                Q(client_name__icontains=q) |
+                Q(bottle_size__icontains=q) |
+                Q(delivery_city__icontains=q) |
+                Q(customer__username__icontains=q) |
+                Q(customer__first_name__icontains=q)
+            )
 
-        serializer = CustomBrandedOrderRequestSerializer(requests, many=True, context={'request': request})
+        serializer = CustomBrandedOrderRequestSerializer(requests_qs, many=True, context={'request': request})
         return Response({
             'success': True,
-            'count': requests.count(),
+            'count': requests_qs.count(),
             'requests': serializer.data
         }, status=status.HTTP_200_OK)
 
     def post(self, request):
         user = request.user
-        data = request.data
+        role = self._get_role(user)
+        if role == 'franchise' and not (user.is_staff or user.is_superuser):
+            return Response({
+                'success': False,
+                'message': 'Franchise accounts cannot submit Customer Custom Pack requests.'
+            }, status=status.HTTP_403_FORBIDDEN)
 
-        client_name = str(data.get('client_name') or '').strip()
+        data = request.data
+        idempotency_key = str(data.get('idempotency_key') or '').strip()[:120]
+        if idempotency_key:
+            existing_req = CustomBrandedOrderRequest.objects.filter(
+                customer=user,
+                idempotency_key=idempotency_key,
+            ).first()
+            if existing_req:
+                serializer = CustomBrandedOrderRequestSerializer(existing_req, context={'request': request})
+                return Response({
+                    'success': True,
+                    'duplicate_prevented': True,
+                    'message': 'Custom branded order request already submitted.',
+                    'request': serializer.data,
+                }, status=status.HTTP_200_OK)
+
+        client_name = str(data.get('client_name') or data.get('package_name') or '').strip()
         if not client_name:
             return Response({
                 'success': False,
@@ -2701,9 +2751,20 @@ class CustomBrandedOrderRequestView(APIView):
         package_type = str(data.get('package_type') or 'BOTTLE').strip().upper()
         if package_type not in ['BOTTLE', 'JAR']:
             package_type = 'BOTTLE'
+        bottle_type = str(data.get('bottle_type') or 'Standard PET').strip()[:80]
+        packaging_type = str(data.get('packaging_type') or 'Master Carton (Peti)').strip()[:120]
 
         try:
-            quantity = int(data.get('quantity', 0))
+            units_per_peti = max(1, int(data.get('units_per_peti') or 24))
+        except (ValueError, TypeError):
+            units_per_peti = 24
+        try:
+            peti_quantity = max(0, int(data.get('peti_quantity') or 0))
+        except (ValueError, TypeError):
+            peti_quantity = 0
+
+        try:
+            quantity = int(data.get('quantity') or (peti_quantity * units_per_peti if peti_quantity > 0 else 0))
             if quantity <= 0:
                 raise ValueError()
         except (ValueError, TypeError):
@@ -2716,7 +2777,7 @@ class CustomBrandedOrderRequestView(APIView):
         printing_requirement = str(data.get('printing_requirement') or '').strip()
         delivery_address = str(data.get('delivery_address') or getattr(getattr(user, 'profile', None), 'address', '') or 'Standard Delivery Address').strip()
         delivery_city = str(data.get('delivery_city') or getattr(getattr(user, 'profile', None), 'city', '') or 'Raipur').strip()
-        additional_notes = str(data.get('additional_notes') or '').strip()
+        additional_notes = str(data.get('additional_notes') or data.get('branding_requirement') or '').strip()
 
         from datetime import date
         requested_delivery_date = None
@@ -2727,14 +2788,19 @@ class CustomBrandedOrderRequestView(APIView):
             except (ValueError, TypeError):
                 requested_delivery_date = None
 
-        artwork_file = request.FILES.get('artwork_file')
+        artwork_file = request.FILES.get('artwork_file') or request.FILES.get('reference_image')
 
         custom_req = CustomBrandedOrderRequest.objects.create(
             customer=user,
             client_name=client_name,
             bottle_size=bottle_size,
             package_type=package_type,
+            bottle_type=bottle_type,
+            packaging_type=packaging_type,
+            units_per_peti=units_per_peti,
+            peti_quantity=peti_quantity,
             quantity=quantity,
+            idempotency_key=idempotency_key,
             label_requirement=label_requirement,
             printing_requirement=printing_requirement,
             artwork_file=artwork_file,
@@ -2745,15 +2811,9 @@ class CustomBrandedOrderRequestView(APIView):
             status='submitted',
         )
 
-        # Notify Admin
         try:
-            from accounts.models import AdminNotification
-            AdminNotification.objects.create(
-                title='New Custom Branded Order Request',
-                message=f'Customer {user.get_full_name() or user.username} submitted custom request #{custom_req.id}: {quantity}x {bottle_size} for brand "{client_name}".',
-                notification_type='bulk_order',
-                reference_id=custom_req.id,
-            )
+            from accounts.fcm_services import notify_custom_pack_request_created
+            notify_custom_pack_request_created(custom_req)
         except Exception:
             pass
 
@@ -2763,6 +2823,56 @@ class CustomBrandedOrderRequestView(APIView):
             'message': 'Custom branded order request submitted successfully.',
             'request': serializer.data
         }, status=status.HTTP_201_CREATED)
+
+
+class CustomBrandedOrderRequestDetailView(APIView):
+    """
+    GET / PATCH /api/orders/custom-requests/<request_id>/
+    Owning customer or Admin can view details; Admin can update status (e.g. under_review).
+    Franchise users are strictly denied (403).
+    """
+    permission_classes = [IsAuthenticated]
+
+    def _is_admin_or_staff(self, user):
+        role = (getattr(getattr(user, 'profile', None), 'role', '') or '').strip().lower()
+        return bool(user.is_staff or user.is_superuser or role in ['admin', 'staff'])
+
+    def get(self, request, request_id):
+        custom_req = get_object_or_404(
+            CustomBrandedOrderRequest.objects.select_related('customer', 'customer__profile'),
+            id=request_id,
+        )
+        user = request.user
+        is_admin = self._is_admin_or_staff(user)
+        if not is_admin and custom_req.customer != user:
+            return Response({
+                'success': False,
+                'message': 'You are not authorized to view this custom pack request.'
+            }, status=status.HTTP_403_FORBIDDEN)
+
+        serializer = CustomBrandedOrderRequestSerializer(custom_req, context={'request': request})
+        return Response({'success': True, 'request': serializer.data}, status=status.HTTP_200_OK)
+
+    def patch(self, request, request_id):
+        if not self._is_admin_or_staff(request.user):
+            return Response({
+                'success': False,
+                'message': 'Only Admin users can update custom pack request status.'
+            }, status=status.HTTP_403_FORBIDDEN)
+
+        custom_req = get_object_or_404(CustomBrandedOrderRequest, id=request_id)
+        new_status = str(request.data.get('status') or '').strip().lower()
+        allowed = {'submitted', 'under_review', 'quoted', 'revision_requested', 'accepted', 'rejected', 'converted'}
+        if new_status not in allowed:
+            return Response({
+                'success': False,
+                'message': f'Invalid status "{new_status}".'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        custom_req.status = new_status
+        custom_req.save(update_fields=['status', 'updated_at'])
+        serializer = CustomBrandedOrderRequestSerializer(custom_req, context={'request': request})
+        return Response({'success': True, 'request': serializer.data}, status=status.HTTP_200_OK)
 
 
 class CustomOrderQuotationManageView(APIView):
@@ -2812,53 +2922,94 @@ class CustomOrderQuotationManageView(APIView):
                     'message': 'Margin percentage must be strictly less than 100%.'
                 }, status=status.HTTP_400_BAD_REQUEST)
 
+            gst_rate = parse_decimal(data.get('gst_rate', '18.00'), 'GST Rate', default='18.00')
+            if gst_rate > Decimal('100.00'):
+                return Response({'success': False, 'message': 'GST rate cannot exceed 100%.'}, status=status.HTTP_400_BAD_REQUEST)
+
         except DjangoValidationError as ve:
             return Response({'success': False, 'message': str(ve)}, status=status.HTTP_400_BAD_REQUEST)
 
-        include_breakdown = bool(data.get('include_breakdown_to_customer', False))
-        validity_days = int(data.get('quotation_validity_days', 30))
+        include_breakdown = str(data.get('include_breakdown_to_customer', False)).lower() in ['true', '1', 'yes']
+        is_gst_inclusive = str(data.get('is_gst_inclusive', False)).lower() in ['true', '1', 'yes']
+        try:
+            validity_days = max(1, int(data.get('quotation_validity_days') or 30))
+        except (ValueError, TypeError):
+            validity_days = 30
         from datetime import date, timedelta
         valid_until = date.today() + timedelta(days=validity_days)
         payment_terms = str(data.get('payment_terms') or '50% advance, balance on dispatch').strip()
-        delivery_estimate_days = int(data.get('delivery_estimate_days', 7))
+        try:
+            delivery_estimate_days = max(1, int(data.get('delivery_estimate_days') or 7))
+        except (ValueError, TypeError):
+            delivery_estimate_days = 7
         admin_notes = str(data.get('admin_notes') or '').strip()
         customer_notes = str(data.get('customer_notes') or 'Quotation valid per specifications. Custom print requires customer approval.').strip()
         action = str(data.get('action') or 'SAVE_DRAFT').strip().upper()
+        if action not in ['SAVE_DRAFT', 'SEND_TO_CUSTOMER']:
+            action = 'SAVE_DRAFT'
 
-        # Supersede existing active/sent quotations and bump version
-        latest_quote = custom_req.quotations.order_by('-version').first()
-        version = (latest_quote.version + 1) if latest_quote else 1
-        if latest_quote and latest_quote.status in ['DRAFT', 'SENT']:
-            latest_quote.status = 'SUPERSEDED'
-            latest_quote.save(update_fields=['status', 'updated_at'])
+        draft_id = data.get('quotation_id')
+        draft_quote = None
+        if draft_id:
+            draft_quote = custom_req.quotations.filter(id=draft_id, status='DRAFT').first()
 
-        quotation = CustomOrderQuotation(
-            request=custom_req,
-            version=version,
-            created_by=request.user,
-            bottle_water_cost=bottle_water_cost,
-            sticker_material_cost=sticker_material_cost,
-            printing_cost=printing_cost,
-            packaging_cost=packaging_cost,
-            labour_production_cost=labour_production_cost,
-            transport_delivery_cost=transport_delivery_cost,
-            setup_design_cost=setup_design_cost,
-            wastage_allowance_cost=wastage_allowance_cost,
-            other_charges=other_charges,
-            calculation_type=calc_type,
-            target_percentage=target_pct,
-            include_breakdown_to_customer=include_breakdown,
-            quotation_validity_days=validity_days,
-            valid_until=valid_until,
-            payment_terms=payment_terms,
-            delivery_estimate_days=delivery_estimate_days,
-            admin_notes=admin_notes,
-            customer_notes=customer_notes,
-            status='SENT' if action == 'SEND_TO_CUSTOMER' else 'DRAFT',
-        )
+        if draft_quote:
+            quotation = draft_quote
+            quotation.bottle_water_cost = bottle_water_cost
+            quotation.sticker_material_cost = sticker_material_cost
+            quotation.printing_cost = printing_cost
+            quotation.packaging_cost = packaging_cost
+            quotation.labour_production_cost = labour_production_cost
+            quotation.transport_delivery_cost = transport_delivery_cost
+            quotation.setup_design_cost = setup_design_cost
+            quotation.wastage_allowance_cost = wastage_allowance_cost
+            quotation.other_charges = other_charges
+            quotation.calculation_type = calc_type
+            quotation.target_percentage = target_pct
+            quotation.gst_rate = gst_rate
+            quotation.is_gst_inclusive = is_gst_inclusive
+            quotation.include_breakdown_to_customer = include_breakdown
+            quotation.quotation_validity_days = validity_days
+            quotation.valid_until = valid_until
+            quotation.payment_terms = payment_terms
+            quotation.delivery_estimate_days = delivery_estimate_days
+            quotation.admin_notes = admin_notes
+            quotation.customer_notes = customer_notes
+            quotation.status = 'SENT' if action == 'SEND_TO_CUSTOMER' else 'DRAFT'
+        else:
+            latest_quote = custom_req.quotations.order_by('-version').first()
+            version = (latest_quote.version + 1) if latest_quote else 1
+            custom_req.quotations.filter(status__in=['DRAFT', 'SENT', 'REVISION_REQUESTED']).update(status='SUPERSEDED')
+
+            quotation = CustomOrderQuotation(
+                request=custom_req,
+                version=version,
+                created_by=request.user,
+                bottle_water_cost=bottle_water_cost,
+                sticker_material_cost=sticker_material_cost,
+                printing_cost=printing_cost,
+                packaging_cost=packaging_cost,
+                labour_production_cost=labour_production_cost,
+                transport_delivery_cost=transport_delivery_cost,
+                setup_design_cost=setup_design_cost,
+                wastage_allowance_cost=wastage_allowance_cost,
+                other_charges=other_charges,
+                calculation_type=calc_type,
+                target_percentage=target_pct,
+                gst_rate=gst_rate,
+                is_gst_inclusive=is_gst_inclusive,
+                include_breakdown_to_customer=include_breakdown,
+                quotation_validity_days=validity_days,
+                valid_until=valid_until,
+                payment_terms=payment_terms,
+                delivery_estimate_days=delivery_estimate_days,
+                admin_notes=admin_notes,
+                customer_notes=customer_notes,
+                status='SENT' if action == 'SEND_TO_CUSTOMER' else 'DRAFT',
+            )
 
         try:
-            quotation.calculate_totals(custom_req.quantity)
+            quotation.calculate_totals(custom_req.quantity, custom_req.peti_quantity, custom_req.units_per_peti)
         except ValueError as err:
             return Response({'success': False, 'message': str(err)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -2867,68 +3018,125 @@ class CustomOrderQuotationManageView(APIView):
         if action == 'SEND_TO_CUSTOMER':
             custom_req.status = 'quoted'
             custom_req.save(update_fields=['status', 'updated_at'])
-            # Dual notification to customer
             try:
-                from accounts.models import FranchiseNotification, AdminNotification
-                # Notification for customer app
+                from accounts.fcm_services import notify_custom_pack_quotation_sent
+                notify_custom_pack_quotation_sent(quotation)
             except Exception:
                 pass
+        elif custom_req.status == 'submitted':
+            custom_req.status = 'under_review'
+            custom_req.save(update_fields=['status', 'updated_at'])
 
         serializer = CustomOrderQuotationSerializer(quotation, context={'request': request})
         return Response({
             'success': True,
             'message': 'Quotation calculated and sent to customer successfully.' if action == 'SEND_TO_CUSTOMER' else 'Draft quotation saved.',
             'quotation': serializer.data
-        }, status=status.HTTP_201_CREATED)
+        }, status=status.HTTP_200_OK if draft_quote else status.HTTP_201_CREATED)
 
 
 class CustomOrderQuotationActionView(APIView):
     """
-    Customer quotation review: Accept or Reject quotation.
-    When accepted:
-    - Atomically creates authoritative Order with immutable price snapshot
-    - Links Order to CustomOrderQuotation
-    - Custom request marked as converted to order
+    Customer quotation review: Accept, Reject, or Request Revision on a SENT quotation.
+    - Enforces strict Customer ownership (blocks Franchise and other Customers with 403).
+    - Enforces valid_until expiry.
+    - Uses select_for_update() inside transaction.atomic() to prevent duplicate Order creation.
     """
     permission_classes = [IsAuthenticated]
 
     def post(self, request, quotation_id):
-        quotation = get_object_or_404(CustomOrderQuotation.objects.select_related('request', 'request__customer'), id=quotation_id)
         user = request.user
-        is_admin_or_staff = user.is_staff or user.is_superuser or getattr(getattr(user, 'profile', None), 'role', '') in ['admin', 'staff']
+        role = (getattr(getattr(user, 'profile', None), 'role', '') or '').strip().lower()
+        if role == 'franchise' and not (user.is_staff or user.is_superuser):
+            return Response({
+                'success': False,
+                'message': 'Franchise accounts cannot act on Customer Custom Pack quotations.'
+            }, status=status.HTTP_403_FORBIDDEN)
 
-        if not is_admin_or_staff and quotation.request.customer != user:
+        quotation_check = get_object_or_404(CustomOrderQuotation.objects.select_related('request', 'request__customer'), id=quotation_id)
+        if quotation_check.request.customer != user:
             return Response({
                 'success': False,
                 'message': 'You are not authorized to take action on this quotation.'
             }, status=status.HTTP_403_FORBIDDEN)
 
         action = str(request.data.get('action') or '').strip().lower()
-        if action not in ['accept', 'reject']:
+        if action not in ['accept', 'reject', 'request_revision']:
             return Response({
                 'success': False,
-                'message': 'Action must be either "accept" or "reject".'
+                'message': 'Action must be "accept", "reject", or "request_revision".'
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        if quotation.status != 'SENT':
+        reason = str(request.data.get('reason') or request.data.get('notes') or '').strip()
+
+        if quotation_check.status != 'SENT':
             return Response({
                 'success': False,
-                'message': f'Cannot {action} a quotation with status "{quotation.status}".'
+                'message': f'Cannot {action} a quotation with status "{quotation_check.status}".'
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        if quotation_check.valid_until and timezone.localdate() > quotation_check.valid_until:
+            quotation_check.status = 'EXPIRED'
+            quotation_check.save(update_fields=['status', 'updated_at'])
+            try:
+                from accounts.fcm_services import notify_custom_pack_quotation_expired
+                notify_custom_pack_quotation_expired(quotation_check)
+            except Exception:
+                pass
+            return Response({
+                'success': False,
+                'expired': True,
+                'message': f'This quotation expired on {quotation_check.valid_until}. Please submit a new request or contact Admin for a revised quote.'
             }, status=status.HTTP_400_BAD_REQUEST)
 
         if action == 'reject':
-            quotation.status = 'REJECTED'
-            quotation.save(update_fields=['status', 'updated_at'])
-            quotation.request.status = 'rejected'
-            quotation.request.save(update_fields=['status', 'updated_at'])
+            quotation_check.status = 'REJECTED'
+            if reason:
+                quotation_check.revision_reason = reason
+            quotation_check.save(update_fields=['status', 'revision_reason', 'updated_at'])
+            quotation_check.request.status = 'rejected'
+            quotation_check.request.save(update_fields=['status', 'updated_at'])
+            try:
+                from accounts.fcm_services import notify_custom_pack_quotation_action
+                notify_custom_pack_quotation_action(quotation_check, action='rejected', reason=reason)
+            except Exception:
+                pass
             return Response({
                 'success': True,
                 'message': 'Quotation has been rejected.',
                 'quotation_status': 'REJECTED'
             }, status=status.HTTP_200_OK)
 
-        # ACCEPT ACTION: Convert into authoritative Order
+        if action == 'request_revision':
+            if not reason:
+                return Response({
+                    'success': False,
+                    'message': 'Please provide details of what you want revised.'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            quotation_check.status = 'REVISION_REQUESTED'
+            quotation_check.revision_reason = reason
+            quotation_check.save(update_fields=['status', 'revision_reason', 'updated_at'])
+            quotation_check.request.status = 'revision_requested'
+            quotation_check.request.save(update_fields=['status', 'updated_at'])
+            try:
+                from accounts.fcm_services import notify_custom_pack_quotation_action
+                notify_custom_pack_quotation_action(quotation_check, action='revision_requested', reason=reason)
+            except Exception:
+                pass
+            return Response({
+                'success': True,
+                'message': 'Revision request sent to Admin.',
+                'quotation_status': 'REVISION_REQUESTED'
+            }, status=status.HTTP_200_OK)
+
         with transaction.atomic():
+            quotation = CustomOrderQuotation.objects.select_for_update().select_related('request', 'request__customer').get(id=quotation_id)
+            if quotation.status != 'SENT' or quotation.converted_order_id is not None:
+                return Response({
+                    'success': False,
+                    'message': f'Quotation is already "{quotation.status}" and cannot be accepted again.'
+                }, status=status.HTTP_400_BAD_REQUEST)
+
             quotation.status = 'ACCEPTED'
             quotation.accepted_at = timezone.now()
 
@@ -2936,7 +3144,6 @@ class CustomOrderQuotationActionView(APIView):
             custom_req.status = 'converted'
             custom_req.save(update_fields=['status', 'updated_at'])
 
-            # Create immutable Order snapshot
             order = Order.objects.create(
                 created_by=custom_req.customer,
                 client_name=custom_req.client_name,
@@ -2947,21 +3154,40 @@ class CustomOrderQuotationActionView(APIView):
                 city=custom_req.delivery_city or 'Raipur',
                 delivery_address=custom_req.delivery_address,
                 order_source='DIRECT_COMPANY',
-                amount=quotation.final_quotation_total,
+                is_custom_order=True,
+                custom_package_name=custom_req.client_name,
+                custom_bottle_size=custom_req.bottle_size,
+                custom_bottle_type=custom_req.bottle_type,
+                custom_packaging_type=custom_req.packaging_type,
+                custom_units_per_peti=custom_req.units_per_peti,
+                custom_peti_quantity=custom_req.peti_quantity,
+                custom_peti_fulfilled=0,
+                custom_peti_remaining=custom_req.peti_quantity,
+                amount=quotation.subtotal_before_gst or quotation.final_quotation_total,
+                tax_amount=quotation.gst_amount or Decimal('0.00'),
                 grand_total=quotation.final_quotation_total,
                 status='order_placement',
                 payment_status='pending',
                 payment_mode='RAZORPAY',
                 items_count=custom_req.quantity,
+                custom_config_json={
+                    'pricing_mode': 'QUOTATION_ACCEPTED',
+                    'custom_request_id': custom_req.id,
+                    'quotation_id': quotation.id,
+                    'quotation_version': quotation.version,
+                    'payment_terms': quotation.payment_terms,
+                    'delivery_estimate_days': quotation.delivery_estimate_days,
+                    'peti_quantity': custom_req.peti_quantity,
+                    'units_per_peti': custom_req.units_per_peti,
+                },
             )
 
-            # Find or fallback generic custom product
             custom_product = Product.objects.filter(name__icontains='bottle', status='Active').first()
 
             OrderItem.objects.create(
                 order=order,
                 product=custom_product,
-                product_name=f"Custom Branded {custom_req.bottle_size} ({custom_req.client_name})",
+                product_name=f"[CUSTOM] {custom_req.client_name} - {custom_req.bottle_size}",
                 size=custom_req.bottle_size,
                 quantity=custom_req.quantity,
                 unit_price=quotation.unit_quotation_price,
@@ -2979,26 +3205,26 @@ class CustomOrderQuotationActionView(APIView):
             quotation.converted_order = order
             quotation.save(update_fields=['status', 'accepted_at', 'converted_order', 'updated_at'])
 
-            # Dual notification
-            try:
-                from accounts.models import AdminNotification
-                AdminNotification.objects.create(
-                    title='Custom Quotation Accepted -> New Order',
-                    message=f'Customer {custom_req.customer.username} accepted Quotation #{quotation.id} for ₹{quotation.final_quotation_total}. Order #{order.id} generated.',
-                    notification_type='order_placed',
-                    reference_id=order.id,
-                )
-            except Exception:
-                pass
+            def _after_commit():
+                try:
+                    from accounts.fcm_services import notify_custom_pack_quotation_action
+                    notify_custom_pack_quotation_action(quotation, action='accepted', order=order)
+                except Exception:
+                    pass
+
+            transaction.on_commit(_after_commit)
 
         return Response({
             'success': True,
-            'message': f'Quotation accepted! Order #{order.id} has been created with locked pricing of ₹{quotation.final_quotation_total}.',
+            'message': f'Quotation accepted! Order {order.order_code} has been created with locked pricing of ₹{quotation.final_quotation_total}.',
+            'quotation_status': 'ACCEPTED',
             'order_id': order.id,
+            'order_code': order.order_code,
             'quotation_id': quotation.id,
             'grand_total': str(quotation.final_quotation_total),
             'unit_price': str(quotation.unit_quotation_price),
             'quantity': custom_req.quantity,
+            'payment_terms': quotation.payment_terms,
         }, status=status.HTTP_201_CREATED)
 
 
@@ -3060,12 +3286,7 @@ class OrderCancelView(APIView):
             if not is_admin:
                 if is_franchise:
                     fp = getattr(user, 'franchise_profile', None)
-                    is_allowed = fp and (
-                        order.created_by_id == user.id
-                        or order.serving_franchise_id == fp.id
-                        or order.registered_franchise_id == fp.id
-                    )
-                    if not is_allowed:
+                    if not _franchise_owns_order(user, fp, order):
                         return Response({'success': False, 'message': 'You are not authorized to cancel this order.'}, status=status.HTTP_403_FORBIDDEN)
                 else:
                     if order.created_by_id != user.id:
@@ -3240,8 +3461,66 @@ class CustomerCustomOrderCreateAPIView(APIView):
         delivery_address = str(data.get('delivery_address') or getattr(getattr(request.user, 'profile', None), 'address', '') or '').strip()
         city = str(data.get('city') or getattr(getattr(request.user, 'profile', None), 'city', '') or 'Raipur').strip()[:100]
 
-        # Only compute price if product has explicit carton_price configured; otherwise quotation/request mode
+        # Only compute price if product has explicit carton_price configured; otherwise route to Flow B (CustomBrandedOrderRequest)
         peti_price = Decimal(str(product.carton_price or 0)) if (product and float(product.carton_price or 0) > 0) else Decimal('0.00')
+        if peti_price <= 0:
+            role = (getattr(getattr(request.user, 'profile', None), 'role', '') or '').strip().lower()
+            if role == 'franchise' and not (request.user.is_staff or request.user.is_superuser):
+                return Response({
+                    'success': False,
+                    'error': 'Franchise accounts cannot submit Customer Custom Pack requests.'
+                }, status=status.HTTP_403_FORBIDDEN)
+
+            idempotency_key = str(data.get('idempotency_key') or '').strip()[:120]
+            if idempotency_key:
+                existing_req = CustomBrandedOrderRequest.objects.filter(
+                    customer=request.user,
+                    idempotency_key=idempotency_key,
+                ).first()
+                if existing_req:
+                    return Response({
+                        'success': True,
+                        'is_quotation_request': True,
+                        'duplicate_prevented': True,
+                        'request_id': existing_req.id,
+                        'message': f'Custom Pack Request #{existing_req.id} already submitted for Admin quotation.',
+                        'request': CustomBrandedOrderRequestSerializer(existing_req, context={'request': request}).data,
+                    }, status=status.HTTP_200_OK)
+
+            raw_pkg_type = str(getattr(product, 'package_type', None) or data.get('package_type') or 'BOTTLE').upper()
+            req_pkg_type = 'JAR' if 'JAR' in raw_pkg_type else 'BOTTLE'
+            custom_req = CustomBrandedOrderRequest.objects.create(
+                customer=request.user,
+                client_name=pkg_name,
+                bottle_size=bottle_size,
+                package_type=req_pkg_type,
+                bottle_type=bottle_type,
+                packaging_type=packaging_type,
+                units_per_peti=units_per_peti,
+                peti_quantity=peti_qty,
+                quantity=total_units,
+                idempotency_key=idempotency_key,
+                label_requirement=label_req,
+                printing_requirement=printing_req,
+                artwork_file=request.FILES.get('reference_image') or request.FILES.get('artwork_file'),
+                delivery_address=delivery_address or 'Standard Delivery Address',
+                delivery_city=city or 'Raipur',
+                additional_notes=branding_req,
+                status='submitted',
+            )
+            try:
+                from accounts.fcm_services import notify_custom_pack_request_created
+                notify_custom_pack_request_created(custom_req)
+            except Exception:
+                pass
+            return Response({
+                'success': True,
+                'is_quotation_request': True,
+                'request_id': custom_req.id,
+                'message': f'Custom Pack Request #{custom_req.id} submitted ({peti_qty} Peti). Admin will send a quotation for your approval before any order is placed.',
+                'request': CustomBrandedOrderRequestSerializer(custom_req, context={'request': request}).data,
+            }, status=status.HTTP_201_CREATED)
+
         subtotal = (peti_price * peti_qty).quantize(Decimal('0.01'))
         gst_rate = Decimal(str(product.gst or 0)) if (product and peti_price > 0) else Decimal('0.00')
         tax_amt = ((subtotal * gst_rate) / Decimal('100.00')).quantize(Decimal('0.01')) if (peti_price > 0 and not product.is_price_inclusive_gst) else Decimal('0.00')

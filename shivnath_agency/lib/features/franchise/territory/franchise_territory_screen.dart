@@ -123,7 +123,8 @@ class _FranchiseTerritoryScreenState extends State<FranchiseTerritoryScreen> {
 
                     Container(
                       width: double.infinity,
-                      height: 220,
+                      constraints: const BoxConstraints(minHeight: 180),
+                      padding: const EdgeInsets.all(20),
                       decoration: BoxDecoration(
                         color: const Color(0xFFE0F2FE),
                         borderRadius: BorderRadius.circular(16),
@@ -139,6 +140,7 @@ class _FranchiseTerritoryScreenState extends State<FranchiseTerritoryScreen> {
                           SizedBox(height: 10),
                           Text(
                             'Territory Geo-Boundary',
+                            textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w800,
@@ -147,6 +149,7 @@ class _FranchiseTerritoryScreenState extends State<FranchiseTerritoryScreen> {
                           SizedBox(height: 4),
                           Text(
                             'Assigned territory boundary for distribution orders.',
+                            textAlign: TextAlign.center,
                             style: TextStyle(
                               color: Color(0xFF64748B),
                               fontSize: 12,
@@ -182,6 +185,7 @@ class _TerritoryRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 12),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(
             icon,
@@ -189,6 +193,7 @@ class _TerritoryRow extends StatelessWidget {
           ),
           const SizedBox(width: 14),
           Expanded(
+            flex: 4,
             child: Text(
               title,
               style: const TextStyle(
@@ -196,10 +201,16 @@ class _TerritoryRow extends StatelessWidget {
               ),
             ),
           ),
-          Text(
-            value,
-            style: const TextStyle(
-              fontWeight: FontWeight.w700,
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 6,
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              softWrap: true,
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
         ],

@@ -16,6 +16,8 @@ import '../features/customer/orders/order_detail_screen.dart';
 import '../features/franchise/quotations/franchise_quotations_screen.dart';
 import '../features/admin/chat/admin_quotations_screen.dart';
 import '../features/admin/leads/admin_leads_screen.dart';
+import '../features/admin/orders/admin_custom_pack_requests_screen.dart';
+import '../features/customer/orders/customer_custom_requests_screen.dart';
 
 class AppRoutes {
   static const String splash = '/';
@@ -54,6 +56,12 @@ class AppRoutes {
 
   static const String adminLeads =
       '/admin/leads';
+
+  static const String adminCustomPack =
+      '/admin/custom-pack-requests';
+
+  static const String customerCustomPack =
+      '/customer/custom-pack-requests';
 
   static Route<dynamic> generateRoute(
     RouteSettings settings,
@@ -178,6 +186,28 @@ class AppRoutes {
             appBar: AppBar(title: const Text('Leads & Website Enquiries')),
             body: AdminLeadsScreen(initialLeadId: initialLeadId),
           ),
+          settings: settings,
+        );
+
+      case adminCustomPack:
+        final cpArgs = settings.arguments;
+        int? initialReqId;
+        if (cpArgs is Map) {
+          initialReqId = int.tryParse((cpArgs['customRequestId'] ?? cpArgs['custom_request_id'] ?? '').toString());
+        }
+        return MaterialPageRoute(
+          builder: (_) => AdminCustomPackRequestsScreen(initialRequestId: initialReqId),
+          settings: settings,
+        );
+
+      case customerCustomPack:
+        final ccpArgs = settings.arguments;
+        int? initialReqId;
+        if (ccpArgs is Map) {
+          initialReqId = int.tryParse((ccpArgs['customRequestId'] ?? ccpArgs['custom_request_id'] ?? '').toString());
+        }
+        return MaterialPageRoute(
+          builder: (_) => CustomerCustomRequestsScreen(initialRequestId: initialReqId),
           settings: settings,
         );
 

@@ -626,7 +626,20 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               ),
             ),
 
-            const SizedBox(height: 24),
+            const SizedBox(height: 8),
+
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () {
+                  Navigator.pushNamed(context, '/customer/custom-pack-requests');
+                },
+                icon: const Icon(Icons.request_quote_outlined, size: 17),
+                label: const Text('View My Custom Pack Requests & Quotations'),
+              ),
+            ),
+
+            const SizedBox(height: 16),
 
             const _SectionTitle(title: 'Categories'),
 

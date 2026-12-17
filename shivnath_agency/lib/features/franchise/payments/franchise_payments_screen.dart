@@ -45,30 +45,42 @@ class FranchisePaymentsScreen extends StatelessWidget {
                       const SizedBox(height: 22),
                     ],
 
-                    GridView.count(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      crossAxisCount: desktop ? 3 : 1,
-                      crossAxisSpacing: 14,
-                      mainAxisSpacing: 14,
-                      childAspectRatio: desktop ? 3 : 3.5,
-                      children: const [
-                        _PaymentStat(
-                          'Total Purchases',
-                          '₹0',
-                          Icons.receipt_long_outlined,
-                        ),
-                        _PaymentStat(
-                          'Total Paid',
-                          '₹0',
-                          Icons.check_circle_outline,
-                        ),
-                        _PaymentStat(
-                          'Outstanding',
-                          '₹0',
-                          Icons.warning_amber_rounded,
-                        ),
-                      ],
+                    LayoutBuilder(
+                      builder: (context, box) {
+                        final cols = desktop ? 3 : 1;
+                        final spacing = 14.0;
+                        final itemWidth = (box.maxWidth - (cols - 1) * spacing) / cols;
+                        return Wrap(
+                          spacing: spacing,
+                          runSpacing: spacing,
+                          children: [
+                            SizedBox(
+                              width: itemWidth,
+                              child: const _PaymentStat(
+                                'Total Purchases',
+                                '₹0',
+                                Icons.receipt_long_outlined,
+                              ),
+                            ),
+                            SizedBox(
+                              width: itemWidth,
+                              child: const _PaymentStat(
+                                'Total Paid',
+                                '₹0',
+                                Icons.check_circle_outline,
+                              ),
+                            ),
+                            SizedBox(
+                              width: itemWidth,
+                              child: const _PaymentStat(
+                                'Outstanding',
+                                '₹0',
+                                Icons.warning_amber_rounded,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
 
                     const SizedBox(height: 20),

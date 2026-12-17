@@ -49,9 +49,7 @@ class _CustomerProductsScreenState extends State<CustomerProductsScreen> {
     if (mounted) setState(() => _loadingProducts = true);
     try {
       final productProvider = context.read<ProductProvider>();
-      await productProvider.loadProducts(
-        forceRefresh: true,
-      );
+      await productProvider.loadProducts(forceRefresh: true);
       if (mounted) {
         final all = productProvider.products.isNotEmpty
             ? productProvider.products
@@ -61,7 +59,8 @@ class _CustomerProductsScreenState extends State<CustomerProductsScreen> {
         final isBottleFilter = catLower.contains('bottle');
 
         final list = all.where((p) {
-          final isActualJar = p.isJar ||
+          final isActualJar =
+              p.isJar ||
               p.category.toLowerCase().contains('jar') ||
               p.name.toLowerCase().contains('jar') ||
               p.size.toLowerCase().contains('20l') ||
@@ -269,10 +268,11 @@ class _CustomerProductsScreenState extends State<CustomerProductsScreen> {
             child: _loadingProducts
                 ? const Center(child: CircularProgressIndicator())
                 : products.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
+                ? SingleChildScrollView(
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           const Icon(
@@ -317,7 +317,8 @@ class _CustomerProductsScreenState extends State<CustomerProductsScreen> {
                         ],
                       ),
                     ),
-                  )
+                  ),
+                )
                 : LayoutBuilder(
                     builder: (ctx, constraints) {
                       final crossCount = constraints.maxWidth >= 720
@@ -501,8 +502,9 @@ class _CustomerProductsScreenState extends State<CustomerProductsScreen> {
   }
 
   Widget _filters() {
+    final scale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.2);
     return SizedBox(
-      height: 45,
+      height: 46 * scale,
       child: ListView.builder(
         scrollDirection: Axis.horizontal,
         itemCount: _categoryItems.length,

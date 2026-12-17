@@ -1161,6 +1161,8 @@ class OrderSerializer(serializers.ModelSerializer):
 class CustomOrderQuotationSerializer(serializers.ModelSerializer):
     created_by_name = serializers.SerializerMethodField()
     request_details = serializers.SerializerMethodField()
+    is_expired = serializers.SerializerMethodField()
+    converted_order_code = serializers.SerializerMethodField()
 
     class Meta:
         model = CustomOrderQuotation
@@ -1186,19 +1188,27 @@ class CustomOrderQuotationSerializer(serializers.ModelSerializer):
             'target_percentage',
             'total_cost',
             'selling_price_before_charges',
+            'subtotal_before_gst',
+            'gst_rate',
+            'gst_amount',
+            'is_gst_inclusive',
             'final_quotation_total',
             'unit_quotation_price',
+            'peti_quotation_price',
             # Terms & Settings
             'include_breakdown_to_customer',
             'quotation_validity_days',
             'valid_until',
+            'is_expired',
             'payment_terms',
             'delivery_estimate_days',
             'admin_notes',
             'customer_notes',
+            'revision_reason',
             'status',
             'accepted_at',
             'converted_order',
+            'converted_order_code',
             'created_at',
             'updated_at',
         ]
@@ -1207,8 +1217,11 @@ class CustomOrderQuotationSerializer(serializers.ModelSerializer):
             'version',
             'total_cost',
             'selling_price_before_charges',
+            'subtotal_before_gst',
+            'gst_amount',
             'final_quotation_total',
             'unit_quotation_price',
+            'peti_quotation_price',
             'created_by',
             'created_at',
             'updated_at',
@@ -1220,6 +1233,12 @@ class CustomOrderQuotationSerializer(serializers.ModelSerializer):
             return obj.created_by.get_full_name() or obj.created_by.username
         return 'Admin'
 
+    def get_is_expired(self, obj):
+        return bool(obj.is_expired)
+
+    def get_converted_order_code(self, obj):
+        return obj.converted_order.order_code if obj.converted_order else None
+
     def get_request_details(self, obj):
         r = obj.request
         return {
@@ -1227,6 +1246,10 @@ class CustomOrderQuotationSerializer(serializers.ModelSerializer):
             'client_name': r.client_name,
             'bottle_size': r.bottle_size,
             'package_type': r.package_type,
+            'bottle_type': r.bottle_type,
+            'packaging_type': r.packaging_type,
+            'units_per_peti': r.units_per_peti,
+            'peti_quantity': r.peti_quantity,
             'quantity': r.quantity,
             'delivery_city': r.delivery_city,
             'customer_username': r.customer.username,
@@ -1239,6 +1262,8 @@ class CustomOrderQuotationSerializer(serializers.ModelSerializer):
         is_admin_or_staff = user and (user.is_staff or user.is_superuser or getattr(getattr(user, 'profile', None), 'role', '') in ['admin', 'staff'])
 
         # Cost and pricing safeguards: Do not expose internal supplier/production costs or internal margin to customers unless explicitly intended
+        if not is_admin_or_staff:
+            data.pop('admin_notes', None)
         if not is_admin_or_staff and not instance.include_breakdown_to_customer:
             hidden_fields = [
                 'bottle_water_cost',
@@ -1257,6 +1282,8 @@ class CustomOrderQuotationSerializer(serializers.ModelSerializer):
             ]
             for hf in hidden_fields:
                 data.pop(hf, None)
+        if instance.is_expired and data.get('status') == 'SENT':
+            data['status'] = 'EXPIRED'
         return data
 
 
@@ -1266,6 +1293,8 @@ class CustomBrandedOrderRequestSerializer(serializers.ModelSerializer):
     artwork_url = serializers.SerializerMethodField()
     active_quotation = serializers.SerializerMethodField()
     quotations = serializers.SerializerMethodField()
+    converted_order_id = serializers.SerializerMethodField()
+    converted_order_code = serializers.SerializerMethodField()
 
     class Meta:
         model = CustomBrandedOrderRequest
@@ -1277,6 +1306,10 @@ class CustomBrandedOrderRequestSerializer(serializers.ModelSerializer):
             'client_name',
             'bottle_size',
             'package_type',
+            'bottle_type',
+            'packaging_type',
+            'units_per_peti',
+            'peti_quantity',
             'quantity',
             'label_requirement',
             'printing_requirement',
@@ -1289,6 +1322,8 @@ class CustomBrandedOrderRequestSerializer(serializers.ModelSerializer):
             'status',
             'active_quotation',
             'quotations',
+            'converted_order_id',
+            'converted_order_code',
             'created_at',
             'updated_at',
         ]
@@ -1313,16 +1348,33 @@ class CustomBrandedOrderRequestSerializer(serializers.ModelSerializer):
                 return ''
         return ''
 
+    def _is_admin_or_staff(self):
+        request = self.context.get('request')
+        user = getattr(request, 'user', None) if request else None
+        return bool(user and (user.is_staff or user.is_superuser or getattr(getattr(user, 'profile', None), 'role', '') in ['admin', 'staff']))
+
     def get_active_quotation(self, obj):
-        # Latest active / sent / accepted quotation
-        quote = obj.quotations.order_by('-version').first()
+        qs = obj.quotations.order_by('-version')
+        if not self._is_admin_or_staff():
+            qs = qs.exclude(status='DRAFT')
+        quote = qs.first()
         if quote:
             return CustomOrderQuotationSerializer(quote, context=self.context).data
         return None
 
     def get_quotations(self, obj):
-        quotes = obj.quotations.order_by('-version').all()
-        return CustomOrderQuotationSerializer(quotes, many=True, context=self.context).data
+        qs = obj.quotations.order_by('-version')
+        if not self._is_admin_or_staff():
+            qs = qs.exclude(status='DRAFT')
+        return CustomOrderQuotationSerializer(qs.all(), many=True, context=self.context).data
+
+    def get_converted_order_id(self, obj):
+        q = obj.quotations.filter(converted_order__isnull=False).order_by('-version').first()
+        return q.converted_order_id if q else None
+
+    def get_converted_order_code(self, obj):
+        q = obj.quotations.filter(converted_order__isnull=False).select_related('converted_order').order_by('-version').first()
+        return q.converted_order.order_code if (q and q.converted_order) else None
 
     def validate_quantity(self, value):
         if value is None or value <= 0:

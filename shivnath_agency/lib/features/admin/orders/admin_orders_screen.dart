@@ -1043,9 +1043,11 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                         if ((order['order_source'] ?? '').toString().isNotEmpty)
                           _info(
                             'Order Source',
-                            order['order_source'] == 'DIRECT_COMPANY'
-                                ? 'Direct Company (Plant Fulfilled)'
-                                : 'Franchise Fulfilled',
+                            order['order_source'] == 'WEBSITE'
+                                ? 'Website (${(order['source_domain'] ?? '').toString().isNotEmpty ? order['source_domain'] : 'waterwala.com'})'
+                                : order['order_source'] == 'DIRECT_COMPANY'
+                                    ? 'Direct Company (Plant Fulfilled)'
+                                    : 'Franchise Fulfilled',
                           ),
                         const SizedBox(height: 14),
                         const Text(
@@ -1556,8 +1558,10 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                 ),
                 const SizedBox(height: 14),
                 const Divider(),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
@@ -1573,7 +1577,6 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                       icon: const Icon(Icons.receipt_rounded, size: 18),
                       label: const Text('Invoice'),
                     ),
-                    const SizedBox(width: 8),
                     if (!isPaid) ...[
                       ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
@@ -1593,7 +1596,6 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                         ),
                         label: Text(isPending ? 'Verify Payment' : 'Collect Payment'),
                       ),
-                      const SizedBox(width: 8),
                     ],
                     if ((order['status'] ?? '').toString().toLowerCase() != 'on_hold' &&
                         (order['status'] ?? '').toString().toLowerCase() != 'delivered' &&
@@ -1612,7 +1614,6 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                         icon: const Icon(Icons.pause_circle_outline_rounded, size: 16),
                         label: const Text('Hold'),
                       ),
-                      const SizedBox(width: 8),
                     ],
                     if ((order['status'] ?? '').toString().toLowerCase() != 'delivered' &&
                         (order['status'] ?? '').toString().toLowerCase() != 'cancelled' &&
@@ -1630,7 +1631,6 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                         icon: const Icon(Icons.close_rounded, size: 16),
                         label: const Text('Reject'),
                       ),
-                      const SizedBox(width: 8),
                     ],
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
@@ -1650,7 +1650,6 @@ class _AdminOrdersScreenState extends State<AdminOrdersScreen> {
                       ),
                       label: const Text('Update Status'),
                     ),
-                    const SizedBox(width: 8),
                     TextButton(
                       onPressed: () => Navigator.pop(dialogContext),
                       child: const Text('Close'),

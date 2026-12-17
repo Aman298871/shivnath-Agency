@@ -67,7 +67,6 @@ export default function HomePage() {
                 alt="Happy family pouring clean drinking water in sunlit kitchen"
                 width={3840}
                 height={2560}
-                fetchPriority="high"
                 decoding="async"
                 className="h-64 w-full object-cover object-top sm:h-80 lg:h-[420px]"
               />

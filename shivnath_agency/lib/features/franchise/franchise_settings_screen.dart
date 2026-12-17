@@ -420,23 +420,26 @@ class _FranchiseSettingsScreenState extends State<FranchiseSettingsScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Settings & Preferences',
-                                style: TextStyle(
-                                  fontSize: 28,
-                                  fontWeight: FontWeight.w800,
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Settings & Preferences',
+                                  style: TextStyle(
+                                    fontSize: 28,
+                                    fontWeight: FontWeight.w800,
+                                  ),
                                 ),
-                              ),
-                              SizedBox(height: 4),
-                              Text(
-                                'Manage notifications, language, security and operational preferences.',
-                                style: TextStyle(color: Color(0xFF64748B)),
-                              ),
-                            ],
+                                SizedBox(height: 4),
+                                Text(
+                                  'Manage notifications, language, security and operational preferences.',
+                                  style: TextStyle(color: Color(0xFF64748B)),
+                                ),
+                              ],
+                            ),
                           ),
+                          const SizedBox(width: 12),
                           ElevatedButton.icon(
                             onPressed: _isSyncing ? null : _syncAppData,
                             icon: _isSyncing
@@ -805,11 +808,13 @@ class _FranchiseSettingsScreenState extends State<FranchiseSettingsScreen> {
                 child: Icon(icon, color: const Color(0xFF0284C7)),
               ),
               const SizedBox(width: 12),
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
             ],

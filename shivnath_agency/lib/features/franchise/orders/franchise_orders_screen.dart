@@ -70,22 +70,58 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                     ? mappedItem['franchise']!.toString()
                     : 'Packaged Water');
 
-          final double rawGrandTotal = double.tryParse(item['invoice_grand_total']?.toString() ?? item['grand_total']?.toString() ?? '') ?? 0.0;
-          final double rawBaseAmount = double.tryParse(item['amount']?.toString() ?? mappedItem['amount']?.toString() ?? '0') ?? 0.0;
-          final double totalAmt = rawGrandTotal > 0 ? rawGrandTotal : rawBaseAmount;
+          final double rawGrandTotal =
+              double.tryParse(
+                item['invoice_grand_total']?.toString() ??
+                    item['grand_total']?.toString() ??
+                    '',
+              ) ??
+              0.0;
+          final double rawBaseAmount =
+              double.tryParse(
+                item['amount']?.toString() ??
+                    mappedItem['amount']?.toString() ??
+                    '0',
+              ) ??
+              0.0;
+          final double totalAmt = rawGrandTotal > 0
+              ? rawGrandTotal
+              : rawBaseAmount;
 
-          final double rawAmtPaid = double.tryParse(item['amount_paid']?.toString() ?? mappedItem['amount_paid']?.toString() ?? '0') ?? 0.0;
-          final double? rawOutstanding = double.tryParse(item['outstanding_balance']?.toString() ?? mappedItem['outstanding_balance']?.toString() ?? '') ??
-              double.tryParse(item['outstanding_amount']?.toString() ?? mappedItem['outstanding_amount']?.toString() ?? '');
+          final double rawAmtPaid =
+              double.tryParse(
+                item['amount_paid']?.toString() ??
+                    mappedItem['amount_paid']?.toString() ??
+                    '0',
+              ) ??
+              0.0;
+          final double? rawOutstanding =
+              double.tryParse(
+                item['outstanding_balance']?.toString() ??
+                    mappedItem['outstanding_balance']?.toString() ??
+                    '',
+              ) ??
+              double.tryParse(
+                item['outstanding_amount']?.toString() ??
+                    mappedItem['outstanding_amount']?.toString() ??
+                    '',
+              );
 
-          final String paymentStatus = (item['payment_status'] ?? mappedItem['payment_status'] ?? '').toString().toLowerCase();
-          final bool isExplicitlyPaid = paymentStatus == 'paid' ||
+          final String paymentStatus =
+              (item['payment_status'] ?? mappedItem['payment_status'] ?? '')
+                  .toString()
+                  .toLowerCase();
+          final bool isExplicitlyPaid =
+              paymentStatus == 'paid' ||
               mappedItem['payment_collected'] == true ||
               item['payment_collected'] == true ||
               (item['invoice_status']?.toString().toUpperCase() == 'PAID');
 
-          final bool isSettledByMath = (totalAmt > 0 && rawAmtPaid >= totalAmt - 0.05) ||
-              (rawOutstanding != null && rawOutstanding <= 0.05 && rawAmtPaid > 0);
+          final bool isSettledByMath =
+              (totalAmt > 0 && rawAmtPaid >= totalAmt - 0.05) ||
+              (rawOutstanding != null &&
+                  rawOutstanding <= 0.05 &&
+                  rawAmtPaid > 0);
 
           final bool isPaid = isExplicitlyPaid || isSettledByMath;
 
@@ -94,15 +130,18 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
               ? 0.0
               : (rawOutstanding ?? (totalAmt - amtPaid).clamp(0.0, totalAmt));
 
-          final bool isPartial = !isPaid && amtPaid > 0.05 && outstandingBal > 0.05;
+          final bool isPartial =
+              !isPaid && amtPaid > 0.05 && outstandingBal > 0.05;
 
           final String paymentLabel = isPaid
               ? 'PAYMENT COLLECTED'
-              : (isPartial
-                  ? 'PARTIALLY PAID'
-                  : 'PAYMENT PENDING');
+              : (isPartial ? 'PARTIALLY PAID' : 'PAYMENT PENDING');
 
-          final rawStatus = item['status']?.toString() ?? mappedItem['raw_status']?.toString() ?? mappedItem['status']?.toString() ?? 'plant_approval';
+          final rawStatus =
+              item['status']?.toString() ??
+              mappedItem['raw_status']?.toString() ??
+              mappedItem['status']?.toString() ??
+              'plant_approval';
           final canonical = _orderRepository.canonicalStatus(rawStatus);
           final displayStatus = _orderRepository.getStatusLabel(canonical);
 
@@ -130,13 +169,18 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                 (itemsList.isNotEmpty ? itemsList.length : 1),
             'amount': totalAmt,
             'base_amount': rawBaseAmount,
-            'subtotal': double.tryParse(item['invoice_subtotal']?.toString() ?? '') ?? rawBaseAmount,
-            'tax_amount': double.tryParse(item['invoice_tax']?.toString() ?? '') ?? 0.0,
+            'subtotal':
+                double.tryParse(item['invoice_subtotal']?.toString() ?? '') ??
+                rawBaseAmount,
+            'tax_amount':
+                double.tryParse(item['invoice_tax']?.toString() ?? '') ?? 0.0,
             'grand_total': totalAmt,
             'amount_paid': amtPaid,
             'outstanding_amount': outstandingBal,
             'outstanding_balance': outstandingBal,
-            'payment_status': isPaid ? 'paid' : (isPartial ? 'partial' : 'pending'),
+            'payment_status': isPaid
+                ? 'paid'
+                : (isPartial ? 'partial' : 'pending'),
             'payment_collected': isPaid,
             'is_pending_verification': false,
             'raw_status': canonical,
@@ -273,8 +317,13 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
 
   Widget _buildPendingOrdersSection() {
     final pending = orders.where((o) {
-      final s = _orderRepository.canonicalStatus(o['raw_status'] ?? o['status']);
-      return s == 'plant_approval' || s == 'order_placement' || s == 'preparing' || s == 'invoice_generated';
+      final s = _orderRepository.canonicalStatus(
+        o['raw_status'] ?? o['status'],
+      );
+      return s == 'plant_approval' ||
+          s == 'order_placement' ||
+          s == 'preparing' ||
+          s == 'invoice_generated';
     }).toList();
 
     if (pending.isEmpty) return const SizedBox.shrink();
@@ -293,14 +342,21 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
         children: [
           Row(
             children: [
-              const Icon(Icons.warning_amber_rounded, color: Color(0xFFD97706), size: 20),
+              const Icon(
+                Icons.warning_amber_rounded,
+                color: Color(0xFFD97706),
+                size: 20,
+              ),
               const SizedBox(width: 8),
-              Text(
-                'Actionable Pending Orders (${pending.length})',
-                style: const TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 14,
-                  color: Color(0xFF92400E),
+              Expanded(
+                child: Text(
+                  'Actionable Pending Orders (${pending.length})',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 14,
+                    color: Color(0xFF92400E),
+                  ),
                 ),
               ),
             ],
@@ -332,15 +388,22 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              '${ord['id']}',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 12,
-                                color: Color(0xFF0284C7),
+                            Expanded(
+                              child: Text(
+                                '${ord['id']}',
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 12,
+                                  color: Color(0xFF0284C7),
+                                ),
                               ),
                             ),
-                            AppStatusBadge.order(ord['raw_status'] ?? ord['status'], fontSize: 9),
+                            const SizedBox(width: 6),
+                            AppStatusBadge.order(
+                              ord['raw_status'] ?? ord['status'],
+                              fontSize: 9,
+                            ),
                           ],
                         ),
                         const SizedBox(height: 4),
@@ -348,14 +411,20 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                           ord['customer_name']?.toString() ?? 'Customer',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                         const SizedBox(height: 2),
                         Text(
                           '₹${_formatAmount(ord['amount'])} • ${ord['product']}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: Color(0xFF64748B),
+                          ),
                         ),
                       ],
                     ),
@@ -491,23 +560,43 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                 items: const [
                   DropdownMenuItem(
                     value: 'All',
-                    child: Text('All Status', overflow: TextOverflow.ellipsis, maxLines: 1),
+                    child: Text(
+                      'All Status',
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                    ),
                   ),
                   DropdownMenuItem(
                     value: 'Plant Approval',
-                    child: Text('Plant Approval', overflow: TextOverflow.ellipsis, maxLines: 1),
+                    child: Text(
+                      'Plant Approval',
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                    ),
                   ),
                   DropdownMenuItem(
                     value: 'Invoice Generated',
-                    child: Text('Invoice Generated', overflow: TextOverflow.ellipsis, maxLines: 1),
+                    child: Text(
+                      'Invoice Generated',
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                    ),
                   ),
                   DropdownMenuItem(
                     value: 'Dispatched',
-                    child: Text('Dispatched', overflow: TextOverflow.ellipsis, maxLines: 1),
+                    child: Text(
+                      'Dispatched',
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                    ),
                   ),
                   DropdownMenuItem(
                     value: 'Delivered',
-                    child: Text('Delivered', overflow: TextOverflow.ellipsis, maxLines: 1),
+                    child: Text(
+                      'Delivered',
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                    ),
                   ),
                 ],
                 onChanged: (value) {
@@ -682,7 +771,11 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if ((double.tryParse(order['outstanding_amount']?.toString() ?? '0') ?? 0) > 0)
+                if ((double.tryParse(
+                          order['outstanding_amount']?.toString() ?? '0',
+                        ) ??
+                        0) >
+                    0)
                   IconButton(
                     tooltip: 'Collect Payment',
                     onPressed: () => _showCollectPaymentDialog(order),
@@ -965,7 +1058,11 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    if ((double.tryParse(order['outstanding_amount']?.toString() ?? '0') ?? 0) > 0)
+                    if ((double.tryParse(
+                              order['outstanding_amount']?.toString() ?? '0',
+                            ) ??
+                            0) >
+                        0)
                       ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(
@@ -980,7 +1077,10 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                           ),
                         ),
                         icon: const Icon(Icons.payment_rounded, size: 15),
-                        label: const Text('Collect', style: TextStyle(fontSize: 12)),
+                        label: const Text(
+                          'Collect',
+                          style: TextStyle(fontSize: 12),
+                        ),
                         onPressed: () => _showCollectPaymentDialog(order),
                       ),
                     OutlinedButton.icon(
@@ -997,7 +1097,10 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                         ),
                       ),
                       icon: const Icon(Icons.edit_note_rounded, size: 16),
-                      label: const Text('Update', style: TextStyle(fontSize: 12)),
+                      label: const Text(
+                        'Update',
+                        style: TextStyle(fontSize: 12),
+                      ),
                       onPressed: () => _showUpdateStatusDialog(order),
                     ),
                   ],
@@ -1076,24 +1179,38 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
       builder: (dialogContext) {
         return StatefulBuilder(
           builder: (dialogInnerContext, setDialogState) {
-            final int enteredBoxesOrJars = int.tryParse(quantityController.text.trim()) ?? 0;
+            final int enteredBoxesOrJars =
+                int.tryParse(quantityController.text.trim()) ?? 0;
             final isBottle = selectedOption['is_bottle'] == true;
-            final unitsPerCase = (selectedOption['units_per_case'] as int?) ?? 1;
-            final double rate = (selectedOption['rate'] as num?)?.toDouble() ?? 20.0;
-            final int requiredMoq = (selectedOption['min_order_quantity'] as int?) ?? 5;
+            final unitsPerCase =
+                (selectedOption['units_per_case'] as int?) ?? 1;
+            final double rate =
+                (selectedOption['rate'] as num?)?.toDouble() ?? 20.0;
+            final int requiredMoq =
+                (selectedOption['min_order_quantity'] as int?) ?? 5;
             final bool meetsMoq = enteredBoxesOrJars >= requiredMoq;
-            final int totalBottlesOrJars = isBottle ? (enteredBoxesOrJars * unitsPerCase) : enteredBoxesOrJars;
+            final int totalBottlesOrJars = isBottle
+                ? (enteredBoxesOrJars * unitsPerCase)
+                : enteredBoxesOrJars;
             final double subtotal = totalBottlesOrJars * rate;
 
             return AlertDialog(
               actionsOverflowDirection: VerticalDirection.down,
               actionsOverflowButtonSpacing: 8,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
               title: const Row(
                 children: [
-                  Icon(Icons.add_shopping_cart_rounded, color: Color(0xFF0284C7)),
+                  Icon(
+                    Icons.add_shopping_cart_rounded,
+                    color: Color(0xFF0284C7),
+                  ),
                   SizedBox(width: 8),
-                  Text('Place Plant Order', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+                  Text(
+                    'Place Plant Order',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+                  ),
                 ],
               ),
               content: ConstrainedBox(
@@ -1112,7 +1229,10 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                         decoration: const InputDecoration(
                           labelText: 'Select Product',
                           border: OutlineInputBorder(),
-                          contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
                         ),
                         items: productOptions.map((opt) {
                           return DropdownMenuItem<String>(
@@ -1141,14 +1261,22 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                         controller: quantityController,
                         keyboardType: TextInputType.number,
                         decoration: InputDecoration(
-                          labelText: isBottle ? 'Order Quantity (in Boxes / Cartons)' : 'Order Quantity (in Jars)',
+                          labelText: isBottle
+                              ? 'Order Quantity (in Boxes / Cartons)'
+                              : 'Order Quantity (in Jars)',
                           hintText: 'Minimum 5 ${isBottle ? 'boxes' : 'jars'}',
                           border: const OutlineInputBorder(),
                           helperText: isBottle
                               ? '1 Box = $unitsPerCase bottles (Min 5 boxes = ${5 * unitsPerCase} bottles)'
                               : '1 Unit = 1 Water Jar (Min 5 jars)',
-                          helperStyle: const TextStyle(fontSize: 11, color: Color(0xFF0284C7)),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                          helperStyle: const TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF0284C7),
+                          ),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 12,
+                          ),
                         ),
                         onChanged: (_) => setDialogState(() {}),
                       ),
@@ -1166,12 +1294,20 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                           ),
                           child: Row(
                             children: [
-                              const Icon(Icons.warning_amber_rounded, color: Color(0xFFDC2626), size: 18),
+                              const Icon(
+                                Icons.warning_amber_rounded,
+                                color: Color(0xFFDC2626),
+                                size: 18,
+                              ),
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
                                   'Minimum order is $requiredMoq ${isBottle ? 'boxes (${requiredMoq * unitsPerCase} bottles)' : 'jars'}. Franchise protection requires economical batch deliveries.',
-                                  style: const TextStyle(fontSize: 11, color: Color(0xFF991B1B), fontWeight: FontWeight.w600),
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Color(0xFF991B1B),
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ),
                             ],
@@ -1194,12 +1330,22 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                const Text('Total Units:', style: TextStyle(fontSize: 12, color: Color(0xFF166534))),
+                                const Text(
+                                  'Total Units:',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Color(0xFF166534),
+                                  ),
+                                ),
                                 Text(
                                   isBottle
                                       ? '$enteredBoxesOrJars Boxes ($totalBottlesOrJars Bottles)'
                                       : '$enteredBoxesOrJars Jars',
-                                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF14532D)),
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF14532D),
+                                  ),
                                 ),
                               ],
                             ),
@@ -1207,10 +1353,22 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                const Text('Dealer Transfer Rate:', style: TextStyle(fontSize: 12, color: Color(0xFF166534))),
+                                const Text(
+                                  'Dealer Transfer Rate:',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Color(0xFF166534),
+                                  ),
+                                ),
                                 Text(
-                                  isBottle ? '₹${rate.toStringAsFixed(2)} / bottle' : '₹${rate.toStringAsFixed(2)} / jar',
-                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF14532D)),
+                                  isBottle
+                                      ? '₹${rate.toStringAsFixed(2)} / bottle'
+                                      : '₹${rate.toStringAsFixed(2)} / jar',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF14532D),
+                                  ),
                                 ),
                               ],
                             ),
@@ -1218,10 +1376,21 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                const Text('Estimated Order Total:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF166534))),
+                                const Text(
+                                  'Estimated Order Total:',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFF166534),
+                                  ),
+                                ),
                                 Text(
                                   '₹${subtotal.toStringAsFixed(2)}',
-                                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: Color(0xFF15803D)),
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w900,
+                                    color: Color(0xFF15803D),
+                                  ),
                                 ),
                               ],
                             ),
@@ -1237,7 +1406,10 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                         decoration: const InputDecoration(
                           labelText: 'Delivery Notes (Optional)',
                           border: OutlineInputBorder(),
-                          contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
                         ),
                       ),
                     ],
@@ -1246,32 +1418,53 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
               ),
               actions: [
                 TextButton(
-                  onPressed: isSubmitting ? null : () => Navigator.pop(dialogContext),
-                  child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B))),
+                  onPressed: isSubmitting
+                      ? null
+                      : () => Navigator.pop(dialogContext),
+                  child: const Text(
+                    'Cancel',
+                    style: TextStyle(color: Color(0xFF64748B)),
+                  ),
                 ),
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: meetsMoq ? const Color(0xFF0284C7) : Colors.grey.shade400,
+                    backgroundColor: meetsMoq
+                        ? const Color(0xFF0284C7)
+                        : Colors.grey.shade400,
                     foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
                   ),
                   onPressed: (!meetsMoq || isSubmitting)
                       ? null
                       : () async {
-                          final count = int.tryParse(quantityController.text.trim()) ?? 0;
+                          final count =
+                              int.tryParse(quantityController.text.trim()) ?? 0;
                           if (count < 5) return;
 
                           setDialogState(() => isSubmitting = true);
 
                           final user = await SessionService().getCurrentUser();
-                          final franchiseName = user?.businessName.isNotEmpty == true
+                          final franchiseName =
+                              user?.businessName.isNotEmpty == true
                               ? user!.businessName
-                              : (user?.name.isNotEmpty == true ? user!.name : 'Franchise Partner');
-                          final city = user?.city.isNotEmpty == true ? user!.city : 'Raipur';
+                              : (user?.name.isNotEmpty == true
+                                    ? user!.name
+                                    : 'Franchise Partner');
+                          final city = user?.city.isNotEmpty == true
+                              ? user!.city
+                              : 'Raipur';
 
-                          final int totalUnits = isBottle ? (count * unitsPerCase) : count;
+                          final int totalUnits = isBottle
+                              ? (count * unitsPerCase)
+                              : count;
                           final double totalAmount = totalUnits * rate;
-                          final prodId = int.tryParse(selectedOption['id']?.toString() ?? '1') ?? 1;
+                          final prodId =
+                              int.tryParse(
+                                selectedOption['id']?.toString() ?? '1',
+                              ) ??
+                              1;
 
                           final res = await _orderRepository.createOrder({
                             'franchise': franchiseName,
@@ -1285,7 +1478,7 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                                 'product_id': prodId,
                                 'quantity': totalUnits,
                                 'price': rate,
-                              }
+                              },
                             ],
                             'order_notes': notesController.text.trim(),
                             'status': 'Plant Approval',
@@ -1304,7 +1497,8 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                             }
                           } else {
                             setDialogState(() => isSubmitting = false);
-                            final msg = res['message'] ?? 'Failed to place order';
+                            final msg =
+                                res['message'] ?? 'Failed to place order';
                             if (dialogContext.mounted) {
                               ScaffoldMessenger.of(dialogContext).showSnackBar(
                                 SnackBar(
@@ -1319,9 +1513,16 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                       ? const SizedBox(
                           width: 18,
                           height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
                         )
-                      : Text(meetsMoq ? 'Place Order (₹${subtotal.toStringAsFixed(0)})' : 'Min $requiredMoq Required'),
+                      : Text(
+                          meetsMoq
+                              ? 'Place Order (₹${subtotal.toStringAsFixed(0)})'
+                              : 'Min $requiredMoq Required',
+                        ),
                 ),
               ],
             );
@@ -1417,7 +1618,11 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                           IconButton(
                             visualDensity: VisualDensity.compact,
                             tooltip: 'Call Customer',
-                            icon: const Icon(Icons.call, size: 18, color: Color(0xFF0284C7)),
+                            icon: const Icon(
+                              Icons.call,
+                              size: 18,
+                              color: Color(0xFF0284C7),
+                            ),
                             onPressed: () => ContactActionHelper.makePhoneCall(
                               dialogContext,
                               order['customer_phone']?.toString(),
@@ -1426,13 +1631,20 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                           IconButton(
                             visualDensity: VisualDensity.compact,
                             tooltip: 'Chat / SMS',
-                            icon: const Icon(Icons.chat_outlined, size: 18, color: Color(0xFF16A34A)),
-                            onPressed: () => ContactActionHelper.openMessagingChooser(
-                              dialogContext,
-                              phone: order['customer_phone']?.toString(),
-                              contactName: order['customer_name']?.toString(),
-                              defaultMessage: 'Hello ${order['customer_name'] ?? 'Customer'}, regarding your order #${order['id']}...',
+                            icon: const Icon(
+                              Icons.chat_outlined,
+                              size: 18,
+                              color: Color(0xFF16A34A),
                             ),
+                            onPressed: () =>
+                                ContactActionHelper.openMessagingChooser(
+                                  dialogContext,
+                                  phone: order['customer_phone']?.toString(),
+                                  contactName: order['customer_name']
+                                      ?.toString(),
+                                  defaultMessage:
+                                      'Hello ${order['customer_name'] ?? 'Customer'}, regarding your order #${order['id']}...',
+                                ),
                           ),
                         ],
                       ),
@@ -1446,8 +1658,14 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                     _detailRow('City', '${order['city']}'),
                   _detailRow('Status', '${order['status']}'),
                   _detailRow('Payment', '${order['payment']}'),
-                  _detailRow('Paid Amount', '₹${_formatAmount(order['amount_paid'])}'),
-                  _detailRow('Outstanding', '₹${_formatAmount(order['outstanding_amount'])}'),
+                  _detailRow(
+                    'Paid Amount',
+                    '₹${_formatAmount(order['amount_paid'])}',
+                  ),
+                  _detailRow(
+                    'Outstanding',
+                    '₹${_formatAmount(order['outstanding_amount'])}',
+                  ),
                   const SizedBox(height: 12),
                   const Text(
                     'Ordered Products',
@@ -1536,14 +1754,20 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                   const SizedBox(height: 18),
                   _orderProgress(
                     '${order['status']}',
-                    isPaid: order['payment_collected'] == true || order['payment_status'] == 'paid',
+                    isPaid:
+                        order['payment_collected'] == true ||
+                        order['payment_status'] == 'paid',
                   ),
                 ],
               ),
             ),
           ),
           actions: [
-            if ((double.tryParse(order['outstanding_amount']?.toString() ?? '0') ?? 0) > 0)
+            if ((double.tryParse(
+                      order['outstanding_amount']?.toString() ?? '0',
+                    ) ??
+                    0) >
+                0)
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF16A34A),
@@ -1594,9 +1818,13 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
       return;
     }
 
-    final double totalAmount = double.tryParse(order['amount']?.toString() ?? '0') ?? 0.0;
-    final String paymentStatus = (order['payment_status'] ?? '').toString().toLowerCase();
-    final bool isPaidInitial = order['payment_collected'] == true ||
+    final double totalAmount =
+        double.tryParse(order['amount']?.toString() ?? '0') ?? 0.0;
+    final String paymentStatus = (order['payment_status'] ?? '')
+        .toString()
+        .toLowerCase();
+    final bool isPaidInitial =
+        order['payment_collected'] == true ||
         paymentStatus == 'paid' ||
         (order['payment']?.toString().toLowerCase() == 'paid');
 
@@ -1606,12 +1834,19 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
     double maxOutstanding = isPaidInitial
         ? 0.0
         : (double.tryParse(order['outstanding_balance']?.toString() ?? '') ??
-            double.tryParse(order['outstanding_amount']?.toString() ?? '') ??
-            ((totalAmount - alreadyPaid) > 0 ? (totalAmount - alreadyPaid) : 0.0));
+              double.tryParse(order['outstanding_amount']?.toString() ?? '') ??
+              ((totalAmount - alreadyPaid) > 0
+                  ? (totalAmount - alreadyPaid)
+                  : 0.0));
 
-    final String rawStatus = order['raw_status']?.toString() ?? order['status']?.toString() ?? 'plant_approval';
+    final String rawStatus =
+        order['raw_status']?.toString() ??
+        order['status']?.toString() ??
+        'plant_approval';
     final String currentCanonical = _orderRepository.canonicalStatus(rawStatus);
-    List<String> statusOptions = _orderRepository.getAllowedNextStatuses(currentCanonical);
+    List<String> statusOptions = _orderRepository.getAllowedNextStatuses(
+      currentCanonical,
+    );
     final bool isDelivered = currentCanonical == 'delivered';
 
     if (statusOptions.isEmpty) {
@@ -1621,7 +1856,9 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
         showDialog(
           context: context,
           builder: (ctx) => AlertDialog(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
             title: const Row(
               children: [
                 Icon(Icons.info_outline_rounded, color: Color(0xFF0284C7)),
@@ -1652,7 +1889,9 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
     bool collectPayment = isOrderPaid;
     String paymentType = 'FULL'; // FULL, PARTIAL
     String paymentMode = 'CASH'; // CASH, UPI, BANK_TRANSFER, CHEQUE, OTHER
-    final amountController = TextEditingController(text: maxOutstanding.toStringAsFixed(2));
+    final amountController = TextEditingController(
+      text: maxOutstanding.toStringAsFixed(2),
+    );
     final refController = TextEditingController();
     final notesController = TextEditingController();
     bool isSubmitting = false;
@@ -1667,9 +1906,16 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
             _orderRepository.getOrderPayments(dbId).then((res) {
               if (res['success'] == true && res['data'] is Map) {
                 final data = res['data'] as Map;
-                final liveOutstanding = double.tryParse(data['outstanding_balance']?.toString() ?? '');
-                final liveStatus = (data['payment_status'] ?? '').toString().toUpperCase();
-                final liveCollected = data['payment_collected'] == true || liveStatus == 'PAID' || (liveOutstanding != null && liveOutstanding <= 0.001);
+                final liveOutstanding = double.tryParse(
+                  data['outstanding_balance']?.toString() ?? '',
+                );
+                final liveStatus = (data['payment_status'] ?? '')
+                    .toString()
+                    .toUpperCase();
+                final liveCollected =
+                    data['payment_collected'] == true ||
+                    liveStatus == 'PAID' ||
+                    (liveOutstanding != null && liveOutstanding <= 0.001);
 
                 if (ctx.mounted) {
                   setDlgState(() {
@@ -1680,8 +1926,13 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                       amountController.text = '0.00';
                     } else if (liveOutstanding != null) {
                       maxOutstanding = liveOutstanding;
-                      if (paymentType == 'FULL' || amountController.text == totalAmount.toStringAsFixed(2) || amountController.text == '0.00') {
-                        amountController.text = maxOutstanding.toStringAsFixed(2);
+                      if (paymentType == 'FULL' ||
+                          amountController.text ==
+                              totalAmount.toStringAsFixed(2) ||
+                          amountController.text == '0.00') {
+                        amountController.text = maxOutstanding.toStringAsFixed(
+                          2,
+                        );
                       }
                     }
                   });
@@ -1690,7 +1941,10 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
             });
           }
           final enteredAmount = double.tryParse(amountController.text) ?? 0.0;
-          final remainingAfterPayment = (maxOutstanding - enteredAmount).clamp(0.0, maxOutstanding);
+          final remainingAfterPayment = (maxOutstanding - enteredAmount).clamp(
+            0.0,
+            maxOutstanding,
+          );
 
           return AlertDialog(
             actionsOverflowDirection: VerticalDirection.down,
@@ -1700,12 +1954,18 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
             ),
             title: Row(
               children: [
-                const Icon(Icons.local_shipping_outlined, color: Color(0xFF0284C7)),
+                const Icon(
+                  Icons.local_shipping_outlined,
+                  color: Color(0xFF0284C7),
+                ),
                 SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     'Update Status (#${order['id']})',
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 17,
+                    ),
                   ),
                 ),
               ],
@@ -1737,7 +1997,11 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                         ),
                         child: const Row(
                           children: [
-                            Icon(Icons.check_circle_rounded, color: Color(0xFF16A34A), size: 20),
+                            Icon(
+                              Icons.check_circle_rounded,
+                              color: Color(0xFF16A34A),
+                              size: 20,
+                            ),
                             SizedBox(width: 8),
                             Expanded(
                               child: Text(
@@ -1762,7 +2026,10 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                           labelText: 'Fulfillment Status',
                           border: OutlineInputBorder(),
                           prefixIcon: Icon(Icons.local_shipping_outlined),
-                          contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 12,
+                          ),
                         ),
                         items: statusOptions
                             .map(
@@ -1780,9 +2047,12 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                           if (val != null) {
                             setDlgState(() {
                               selectedNewStatus = val;
-                              if (val == 'delivered' && maxOutstanding > 0 && !collectPayment) {
+                              if (val == 'delivered' &&
+                                  maxOutstanding > 0 &&
+                                  !collectPayment) {
                                 collectPayment = true;
-                                amountController.text = maxOutstanding.toStringAsFixed(2);
+                                amountController.text = maxOutstanding
+                                    .toStringAsFixed(2);
                               }
                             });
                           }
@@ -1796,12 +2066,16 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                       decoration: BoxDecoration(
                         color: isOrderPaid
                             ? const Color(0xFFF0FDF4)
-                            : (collectPayment ? const Color(0xFFF0FDF4) : const Color(0xFFF8FAFC)),
+                            : (collectPayment
+                                  ? const Color(0xFFF0FDF4)
+                                  : const Color(0xFFF8FAFC)),
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
                           color: isOrderPaid
                               ? const Color(0xFF86EFAC)
-                              : (collectPayment ? const Color(0xFF86EFAC) : const Color(0xFFE2E8F0)),
+                              : (collectPayment
+                                    ? const Color(0xFF86EFAC)
+                                    : const Color(0xFFE2E8F0)),
                         ),
                       ),
                       child: Column(
@@ -1821,7 +2095,9 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                                           setDlgState(() {
                                             collectPayment = val ?? false;
                                             if (collectPayment) {
-                                              amountController.text = maxOutstanding.toStringAsFixed(2);
+                                              amountController.text =
+                                                  maxOutstanding
+                                                      .toStringAsFixed(2);
                                             }
                                           });
                                         },
@@ -1836,30 +2112,43 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                                           setDlgState(() {
                                             collectPayment = !collectPayment;
                                             if (collectPayment) {
-                                              amountController.text = maxOutstanding.toStringAsFixed(2);
+                                              amountController.text =
+                                                  maxOutstanding
+                                                      .toStringAsFixed(2);
                                             }
                                           });
                                         },
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      Row(
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 4,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
                                         children: [
                                           Text(
-                                            isOrderPaid ? 'Payment Collected' : 'Record Payment Collected',
+                                            isOrderPaid
+                                                ? 'Payment Collected'
+                                                : 'Record Payment Collected',
                                             style: const TextStyle(
                                               fontWeight: FontWeight.w700,
                                               fontSize: 13,
                                               color: Color(0xFF0F172A),
                                             ),
                                           ),
-                                          if (isOrderPaid) ...[
-                                            const SizedBox(width: 6),
+                                          if (isOrderPaid)
                                             Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 6,
+                                                    vertical: 2,
+                                                  ),
                                               decoration: BoxDecoration(
                                                 color: const Color(0xFFDCFCE7),
-                                                borderRadius: BorderRadius.circular(4),
+                                                borderRadius:
+                                                    BorderRadius.circular(4),
                                               ),
                                               child: const Text(
                                                 'PAYMENT COLLECTED',
@@ -1870,7 +2159,6 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                                                 ),
                                               ),
                                             ),
-                                          ],
                                         ],
                                       ),
                                       Text(
@@ -1879,8 +2167,12 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                                             : 'Due: ₹${maxOutstanding.toStringAsFixed(2)} (Total: ₹${totalAmount.toStringAsFixed(2)})',
                                         style: TextStyle(
                                           fontSize: 11,
-                                          color: isOrderPaid ? const Color(0xFF166534) : const Color(0xFF64748B),
-                                          fontWeight: isOrderPaid ? FontWeight.w600 : FontWeight.normal,
+                                          color: isOrderPaid
+                                              ? const Color(0xFF166534)
+                                              : const Color(0xFF64748B),
+                                          fontWeight: isOrderPaid
+                                              ? FontWeight.w600
+                                              : FontWeight.normal,
                                         ),
                                       ),
                                     ],
@@ -1891,144 +2183,195 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                           ),
 
                           if (!isOrderPaid && collectPayment) ...[
-                              const Divider(height: 18),
+                            const Divider(height: 18),
 
-                              // Payment Type (Full vs Partial)
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: ChoiceChip(
-                                      label: const Center(child: Text('FULL PAYMENT')),
-                                      selected: paymentType == 'FULL',
-                                      selectedColor: const Color(0xFFDCFCE7),
-                                      labelStyle: TextStyle(
-                                        color: paymentType == 'FULL' ? const Color(0xFF166534) : const Color(0xFF475569),
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 11,
+                            // Payment Type (Full vs Partial)
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: ChoiceChip(
+                                    label: const Center(
+                                      child: Text(
+                                        'FULL PAYMENT',
+                                        overflow: TextOverflow.ellipsis,
+                                        maxLines: 1,
                                       ),
-                                      onSelected: (sel) {
-                                        if (sel) {
-                                          setDlgState(() {
-                                            paymentType = 'FULL';
-                                            amountController.text = maxOutstanding.toStringAsFixed(2);
-                                          });
-                                        }
-                                      },
                                     ),
+                                    selected: paymentType == 'FULL',
+                                    selectedColor: const Color(0xFFDCFCE7),
+                                    labelStyle: TextStyle(
+                                      color: paymentType == 'FULL'
+                                          ? const Color(0xFF166534)
+                                          : const Color(0xFF475569),
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 11,
+                                    ),
+                                    onSelected: (sel) {
+                                      if (sel) {
+                                        setDlgState(() {
+                                          paymentType = 'FULL';
+                                          amountController.text = maxOutstanding
+                                              .toStringAsFixed(2);
+                                        });
+                                      }
+                                    },
                                   ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: ChoiceChip(
-                                      label: const Center(child: Text('PARTIAL')),
-                                      selected: paymentType == 'PARTIAL',
-                                      selectedColor: const Color(0xFFFEF3C7),
-                                      labelStyle: TextStyle(
-                                        color: paymentType == 'PARTIAL' ? const Color(0xFF92400E) : const Color(0xFF475569),
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 11,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: ChoiceChip(
+                                    label: const Center(
+                                      child: Text(
+                                        'PARTIAL',
+                                        overflow: TextOverflow.ellipsis,
+                                        maxLines: 1,
                                       ),
-                                      onSelected: (sel) {
-                                        if (sel) {
-                                          setDlgState(() {
-                                            paymentType = 'PARTIAL';
-                                          });
-                                        }
-                                      },
                                     ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-
-                              // Payment Mode
-                              DropdownButtonFormField<String>(
-                                initialValue: paymentMode,
-                                isExpanded: true,
-                                decoration: const InputDecoration(
-                                  labelText: 'Payment Mode',
-                                  border: OutlineInputBorder(),
-                                  contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                                ),
-                                items: const [
-                                  DropdownMenuItem(
-                                    value: 'CASH',
-                                    child: Text('Cash', overflow: TextOverflow.ellipsis),
-                                  ),
-                                  DropdownMenuItem(
-                                    value: 'UPI',
-                                    child: Text('UPI / Online QR', overflow: TextOverflow.ellipsis),
-                                  ),
-                                  DropdownMenuItem(
-                                    value: 'BANK_TRANSFER',
-                                    child: Text('Bank Transfer (NEFT/RTGS)', overflow: TextOverflow.ellipsis),
-                                  ),
-                                  DropdownMenuItem(
-                                    value: 'CHEQUE',
-                                    child: Text('Cheque', overflow: TextOverflow.ellipsis),
-                                  ),
-                                  DropdownMenuItem(
-                                    value: 'OTHER',
-                                    child: Text('Other', overflow: TextOverflow.ellipsis),
-                                  ),
-                                ],
-                                onChanged: (val) {
-                                  if (val != null) setDlgState(() => paymentMode = val);
-                                },
-                              ),
-                              const SizedBox(height: 12),
-
-                              // Amount Field
-                              TextField(
-                                controller: amountController,
-                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                readOnly: paymentType == 'FULL',
-                                onChanged: (_) => setDlgState(() {}),
-                                decoration: InputDecoration(
-                                  labelText: 'Amount Collected (₹)',
-                                  border: const OutlineInputBorder(),
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                                  prefixText: '₹ ',
-                                  helperText: paymentType == 'PARTIAL'
-                                      ? 'Remaining Due: ₹${remainingAfterPayment.toStringAsFixed(2)}'
-                                      : 'Full outstanding amount will be cleared.',
-                                  helperStyle: TextStyle(
-                                    color: remainingAfterPayment > 0 ? const Color(0xFFD97706) : const Color(0xFF16A34A),
-                                    fontWeight: FontWeight.w600,
+                                    selected: paymentType == 'PARTIAL',
+                                    selectedColor: const Color(0xFFFEF3C7),
+                                    labelStyle: TextStyle(
+                                      color: paymentType == 'PARTIAL'
+                                          ? const Color(0xFF92400E)
+                                          : const Color(0xFF475569),
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 11,
+                                    ),
+                                    onSelected: (sel) {
+                                      if (sel) {
+                                        setDlgState(() {
+                                          paymentType = 'PARTIAL';
+                                        });
+                                      }
+                                    },
                                   ),
                                 ),
-                              ),
-                              const SizedBox(height: 12),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
 
-                              // Reference / Txn ID
-                              TextField(
-                                controller: refController,
-                                decoration: const InputDecoration(
-                                  labelText: 'Reference ID / Cheque No. (Optional)',
-                                  hintText: 'e.g. UPI-123456 or Cheque #',
-                                  border: OutlineInputBorder(),
-                                  contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                            // Payment Mode
+                            DropdownButtonFormField<String>(
+                              initialValue: paymentMode,
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: 'Payment Mode',
+                                border: OutlineInputBorder(),
+                                contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 10,
                                 ),
                               ),
-                              const SizedBox(height: 12),
+                              items: const [
+                                DropdownMenuItem(
+                                  value: 'CASH',
+                                  child: Text(
+                                    'Cash',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'UPI',
+                                  child: Text(
+                                    'UPI / Online QR',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'BANK_TRANSFER',
+                                  child: Text(
+                                    'Bank Transfer (NEFT/RTGS)',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'CHEQUE',
+                                  child: Text(
+                                    'Cheque',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'OTHER',
+                                  child: Text(
+                                    'Other',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                              onChanged: (val) {
+                                if (val != null)
+                                  setDlgState(() => paymentMode = val);
+                              },
+                            ),
+                            const SizedBox(height: 12),
 
-                              // Notes
-                              TextField(
-                                controller: notesController,
-                                maxLines: 1,
-                                decoration: const InputDecoration(
-                                  labelText: 'Remarks / Notes (Optional)',
-                                  border: OutlineInputBorder(),
-                                  contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                            // Amount Field
+                            TextField(
+                              controller: amountController,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              readOnly: paymentType == 'FULL',
+                              onChanged: (_) => setDlgState(() {}),
+                              decoration: InputDecoration(
+                                labelText: 'Amount Collected (₹)',
+                                border: const OutlineInputBorder(),
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 10,
+                                ),
+                                prefixText: '₹ ',
+                                helperText: paymentType == 'PARTIAL'
+                                    ? 'Remaining Due: ₹${remainingAfterPayment.toStringAsFixed(2)}'
+                                    : 'Full outstanding amount will be cleared.',
+                                helperStyle: TextStyle(
+                                  color: remainingAfterPayment > 0
+                                      ? const Color(0xFFD97706)
+                                      : const Color(0xFF16A34A),
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
-                            ],
+                            ),
+                            const SizedBox(height: 12),
+
+                            // Reference / Txn ID
+                            TextField(
+                              controller: refController,
+                              decoration: const InputDecoration(
+                                labelText:
+                                    'Reference ID / Cheque No. (Optional)',
+                                hintText: 'e.g. UPI-123456 or Cheque #',
+                                border: OutlineInputBorder(),
+                                contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 10,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+
+                            // Notes
+                            TextField(
+                              controller: notesController,
+                              maxLines: 1,
+                              decoration: const InputDecoration(
+                                labelText: 'Remarks / Notes (Optional)',
+                                border: OutlineInputBorder(),
+                                contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 10,
+                                ),
+                              ),
+                            ),
                           ],
-                        ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
+            ),
             actions: [
               TextButton(
                 onPressed: isSubmitting ? null : () => Navigator.pop(ctx),
@@ -2036,7 +2379,9 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
               ),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: (isOrderPaid || collectPayment) ? const Color(0xFF16A34A) : const Color(0xFF0284C7),
+                  backgroundColor: (isOrderPaid || collectPayment)
+                      ? const Color(0xFF16A34A)
+                      : const Color(0xFF0284C7),
                   foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(8),
@@ -2052,13 +2397,19 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
 
                         double entered = 0.0;
                         if (!isOrderPaid && collectPayment) {
-                          entered = double.tryParse(amountController.text) ?? 0.0;
-                          if (paymentType == 'FULL' || entered > maxOutstanding) {
+                          entered =
+                              double.tryParse(amountController.text) ?? 0.0;
+                          if (paymentType == 'FULL' ||
+                              entered > maxOutstanding) {
                             entered = maxOutstanding;
                           }
                           if (entered <= 0 && maxOutstanding > 0) {
                             ScaffoldMessenger.of(ctx).showSnackBar(
-                              const SnackBar(content: Text('Payment amount must be greater than zero.')),
+                              const SnackBar(
+                                content: Text(
+                                  'Payment amount must be greater than zero.',
+                                ),
+                              ),
                             );
                             return;
                           }
@@ -2071,7 +2422,8 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                           if (selectedNewStatus.toLowerCase() == 'cancelled') {
                             final confirmed = await CancelOrderDialog.show(
                               context,
-                              orderCode: (order['orderId'] ?? order['id']).toString(),
+                              orderCode: (order['orderId'] ?? order['id'])
+                                  .toString(),
                             );
                             if (confirmed != true) {
                               setDlgState(() => isSubmitting = false);
@@ -2079,10 +2431,8 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                             }
                           }
 
-                          final statusRes = await _orderRepository.updateOrderStatus(
-                            dbId,
-                            selectedNewStatus,
-                          );
+                          final statusRes = await _orderRepository
+                              .updateOrderStatus(dbId, selectedNewStatus);
 
                           if (!mounted) return;
 
@@ -2092,7 +2442,8 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                               ScaffoldMessenger.of(ctx).showSnackBar(
                                 SnackBar(
                                   content: Text(
-                                    statusRes['message']?.toString() ?? 'Failed to update order status',
+                                    statusRes['message']?.toString() ??
+                                        'Failed to update order status',
                                   ),
                                   backgroundColor: Colors.red.shade700,
                                 ),
@@ -2113,7 +2464,8 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                             'notes': notesController.text.trim(),
                           };
 
-                          final payRes = await _orderRepository.recordOrderPayment(dbId, paymentPayload);
+                          final payRes = await _orderRepository
+                              .recordOrderPayment(dbId, paymentPayload);
                           if (ctx.mounted) Navigator.pop(ctx);
                           Future.delayed(const Duration(milliseconds: 500), () {
                             amountController.dispose();
@@ -2123,24 +2475,53 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                           if (!mounted) return;
 
                           order['raw_status'] = selectedNewStatus;
-                          order['status'] = _orderRepository.getStatusLabel(selectedNewStatus);
+                          order['status'] = _orderRepository.getStatusLabel(
+                            selectedNewStatus,
+                          );
 
                           if (payRes['success'] == true) {
-                            final double remainingAfter = (maxOutstanding - entered).clamp(0.0, maxOutstanding);
-                            final payData = payRes['data'] is Map ? payRes['data'] as Map : null;
-                            final bool newPaid = (payData != null && payData['payment_collected'] == true) || remainingAfter <= 0.001;
-                            final double newAmtPaid = payData != null && payData['amount_paid'] != null
-                                ? (double.tryParse(payData['amount_paid'].toString()) ?? (totalAmount - remainingAfter))
+                            final double remainingAfter =
+                                (maxOutstanding - entered).clamp(
+                                  0.0,
+                                  maxOutstanding,
+                                );
+                            final payData = payRes['data'] is Map
+                                ? payRes['data'] as Map
+                                : null;
+                            final bool newPaid =
+                                (payData != null &&
+                                    payData['payment_collected'] == true) ||
+                                remainingAfter <= 0.001;
+                            final double newAmtPaid =
+                                payData != null &&
+                                    payData['amount_paid'] != null
+                                ? (double.tryParse(
+                                        payData['amount_paid'].toString(),
+                                      ) ??
+                                      (totalAmount - remainingAfter))
                                 : (totalAmount - remainingAfter);
-                            final double newBalance = payData != null && payData['outstanding_balance'] != null
-                                ? (double.tryParse(payData['outstanding_balance'].toString()) ?? remainingAfter)
+                            final double newBalance =
+                                payData != null &&
+                                    payData['outstanding_balance'] != null
+                                ? (double.tryParse(
+                                        payData['outstanding_balance']
+                                            .toString(),
+                                      ) ??
+                                      remainingAfter)
                                 : remainingAfter;
-                            final bool newPartial = !newPaid && newAmtPaid > 0 && newBalance > 0;
+                            final bool newPartial =
+                                !newPaid && newAmtPaid > 0 && newBalance > 0;
 
                             setState(() {
                               order['payment_collected'] = newPaid;
-                              order['payment_status'] = newPaid ? 'paid' : (newPartial ? 'partial' : 'pending');
-                              order['payment'] = newPaid ? 'PAYMENT COLLECTED' : (newPartial ? 'PARTIALLY PAID' : 'PAYMENT PENDING');
+                              order['payment_status'] = newPaid
+                                  ? 'paid'
+                                  : (newPartial ? 'partial' : 'pending');
+                              order['payment'] = newPaid
+                                  ? 'PAYMENT COLLECTED'
+                                  : (newPartial
+                                        ? 'PARTIALLY PAID'
+                                        : 'PAYMENT PENDING');
                               order['amount_paid'] = newAmtPaid;
                               order['outstanding_amount'] = newBalance;
                               order['outstanding_balance'] = newBalance;
@@ -2169,13 +2550,17 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                           _fetchOrders();
                         } else {
                           order['raw_status'] = selectedNewStatus;
-                          order['status'] = _orderRepository.getStatusLabel(selectedNewStatus);
+                          order['status'] = _orderRepository.getStatusLabel(
+                            selectedNewStatus,
+                          );
 
                           if (ctx.mounted) Navigator.pop(ctx);
                           if (!mounted) return;
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text('Order #${order['id']} status updated to ${_orderRepository.getStatusLabel(selectedNewStatus)}'),
+                              content: Text(
+                                'Order #${order['id']} status updated to ${_orderRepository.getStatusLabel(selectedNewStatus)}',
+                              ),
                               backgroundColor: const Color(0xFF16A34A),
                             ),
                           );
@@ -2186,11 +2571,20 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                     ? const SizedBox(
                         width: 18,
                         height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
                       )
-                    : Text(isDelivered
-                        ? (isOrderPaid ? 'Close' : (collectPayment ? 'Record Payment' : 'OK'))
-                        : (collectPayment ? 'Update & Record Payment' : 'Confirm Status')),
+                    : Text(
+                        isDelivered
+                            ? (isOrderPaid
+                                  ? 'Close'
+                                  : (collectPayment ? 'Record Payment' : 'OK'))
+                            : (collectPayment
+                                  ? 'Update & Record Payment'
+                                  : 'Confirm Status'),
+                      ),
               ),
             ],
           );
@@ -2203,20 +2597,27 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
     final int? dbId = order['db_id'] as int?;
     if (dbId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Cannot collect payment: missing order ID')),
+        const SnackBar(
+          content: Text('Cannot collect payment: missing order ID'),
+        ),
       );
       return;
     }
 
-    final double totalAmount = double.tryParse(order['amount']?.toString() ?? '0') ?? 0.0;
-    final double alreadyPaid = double.tryParse(order['amount_paid']?.toString() ?? '0') ?? 0.0;
-    double maxOutstanding = double.tryParse(order['outstanding_balance']?.toString() ?? '') ??
+    final double totalAmount =
+        double.tryParse(order['amount']?.toString() ?? '0') ?? 0.0;
+    final double alreadyPaid =
+        double.tryParse(order['amount_paid']?.toString() ?? '0') ?? 0.0;
+    double maxOutstanding =
+        double.tryParse(order['outstanding_balance']?.toString() ?? '') ??
         double.tryParse(order['outstanding_amount']?.toString() ?? '') ??
         ((totalAmount - alreadyPaid) > 0 ? (totalAmount - alreadyPaid) : 0.0);
 
     String paymentType = 'FULL'; // FULL, PARTIAL
     String paymentMode = 'CASH'; // CASH, UPI, BANK_TRANSFER, CHEQUE, OTHER
-    final amountController = TextEditingController(text: maxOutstanding.toStringAsFixed(2));
+    final amountController = TextEditingController(
+      text: maxOutstanding.toStringAsFixed(2),
+    );
     final refController = TextEditingController();
     final notesController = TextEditingController();
     bool isSubmitting = false;
@@ -2231,11 +2632,16 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
             _orderRepository.getOrderPayments(dbId).then((res) {
               if (res['success'] == true && res['data'] is Map) {
                 final data = res['data'] as Map;
-                final liveOutstanding = double.tryParse(data['outstanding_balance']?.toString() ?? '');
+                final liveOutstanding = double.tryParse(
+                  data['outstanding_balance']?.toString() ?? '',
+                );
                 if (liveOutstanding != null && ctx.mounted) {
                   setDlgState(() {
                     maxOutstanding = liveOutstanding;
-                    if (paymentType == 'FULL' || amountController.text == totalAmount.toStringAsFixed(2) || amountController.text == '0.00') {
+                    if (paymentType == 'FULL' ||
+                        amountController.text ==
+                            totalAmount.toStringAsFixed(2) ||
+                        amountController.text == '0.00') {
                       amountController.text = maxOutstanding.toStringAsFixed(2);
                     }
                   });
@@ -2244,12 +2650,17 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
             });
           }
           final enteredAmount = double.tryParse(amountController.text) ?? 0.0;
-          final remainingAfterPayment = (maxOutstanding - enteredAmount).clamp(0.0, maxOutstanding);
+          final remainingAfterPayment = (maxOutstanding - enteredAmount).clamp(
+            0.0,
+            maxOutstanding,
+          );
 
           return AlertDialog(
             actionsOverflowDirection: VerticalDirection.down,
             actionsOverflowButtonSpacing: 8,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
             title: Row(
               children: [
                 const Icon(Icons.payment_rounded, color: Color(0xFF16A34A)),
@@ -2257,7 +2668,10 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                 Expanded(
                   child: Text(
                     'Collect Payment (#${order['id']})',
-                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 17,
+                    ),
                   ),
                 ),
               ],
@@ -2284,24 +2698,63 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text('Total Order:', style: TextStyle(color: Color(0xFF475569), fontSize: 12)),
-                              Text('₹${totalAmount.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                              const Text(
+                                'Total Order:',
+                                style: TextStyle(
+                                  color: Color(0xFF475569),
+                                  fontSize: 12,
+                                ),
+                              ),
+                              Text(
+                                '₹${totalAmount.toStringAsFixed(2)}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                ),
+                              ),
                             ],
                           ),
                           const SizedBox(height: 4),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text('Already Paid:', style: TextStyle(color: Color(0xFF475569), fontSize: 12)),
-                              Text('₹${alreadyPaid.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF0284C7), fontSize: 13)),
+                              const Text(
+                                'Already Paid:',
+                                style: TextStyle(
+                                  color: Color(0xFF475569),
+                                  fontSize: 12,
+                                ),
+                              ),
+                              Text(
+                                '₹${alreadyPaid.toStringAsFixed(2)}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF0284C7),
+                                  fontSize: 13,
+                                ),
+                              ),
                             ],
                           ),
                           const Divider(height: 12),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text('Outstanding Due:', style: TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF166534), fontSize: 13)),
-                              Text('₹${maxOutstanding.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF166534), fontSize: 14)),
+                              const Text(
+                                'Outstanding Due:',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF166534),
+                                  fontSize: 13,
+                                ),
+                              ),
+                              Text(
+                                '₹${maxOutstanding.toStringAsFixed(2)}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF166534),
+                                  fontSize: 14,
+                                ),
+                              ),
                             ],
                           ),
                         ],
@@ -2310,7 +2763,14 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                     const SizedBox(height: 16),
 
                     // Payment Type: Full or Partial
-                    const Text('Payment Type', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: Color(0xFF334155))),
+                    const Text(
+                      'Payment Type',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12,
+                        color: Color(0xFF334155),
+                      ),
+                    ),
                     const SizedBox(height: 6),
                     Row(
                       children: [
@@ -2320,7 +2780,9 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                             selected: paymentType == 'FULL',
                             selectedColor: const Color(0xFFDCFCE7),
                             labelStyle: TextStyle(
-                              color: paymentType == 'FULL' ? const Color(0xFF166534) : const Color(0xFF475569),
+                              color: paymentType == 'FULL'
+                                  ? const Color(0xFF166534)
+                                  : const Color(0xFF475569),
                               fontWeight: FontWeight.w700,
                               fontSize: 11,
                             ),
@@ -2328,7 +2790,8 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                               if (sel) {
                                 setDlgState(() {
                                   paymentType = 'FULL';
-                                  amountController.text = maxOutstanding.toStringAsFixed(2);
+                                  amountController.text = maxOutstanding
+                                      .toStringAsFixed(2);
                                 });
                               }
                             },
@@ -2341,7 +2804,9 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                             selected: paymentType == 'PARTIAL',
                             selectedColor: const Color(0xFFFEF3C7),
                             labelStyle: TextStyle(
-                              color: paymentType == 'PARTIAL' ? const Color(0xFF92400E) : const Color(0xFF475569),
+                              color: paymentType == 'PARTIAL'
+                                  ? const Color(0xFF92400E)
+                                  : const Color(0xFF475569),
                               fontWeight: FontWeight.w700,
                               fontSize: 11,
                             ),
@@ -2365,7 +2830,10 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                       decoration: const InputDecoration(
                         labelText: 'Payment Mode',
                         border: OutlineInputBorder(),
-                        contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
                       ),
                       items: const [
                         DropdownMenuItem(
@@ -2374,15 +2842,24 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                         ),
                         DropdownMenuItem(
                           value: 'UPI',
-                          child: Text('UPI / Online', overflow: TextOverflow.ellipsis),
+                          child: Text(
+                            'UPI / Online',
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                         DropdownMenuItem(
                           value: 'BANK_TRANSFER',
-                          child: Text('Bank Transfer (NEFT/RTGS)', overflow: TextOverflow.ellipsis),
+                          child: Text(
+                            'Bank Transfer (NEFT/RTGS)',
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                         DropdownMenuItem(
                           value: 'CHEQUE',
-                          child: Text('Cheque', overflow: TextOverflow.ellipsis),
+                          child: Text(
+                            'Cheque',
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                         DropdownMenuItem(
                           value: 'OTHER',
@@ -2398,19 +2875,26 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                     // Amount Field
                     TextField(
                       controller: amountController,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
                       readOnly: paymentType == 'FULL',
                       onChanged: (_) => setDlgState(() {}),
                       decoration: InputDecoration(
                         labelText: 'Amount to Collect (₹)',
                         border: const OutlineInputBorder(),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
                         prefixText: '₹ ',
                         helperText: paymentType == 'PARTIAL'
                             ? 'Remaining Due: ₹${remainingAfterPayment.toStringAsFixed(2)}'
                             : 'Full amount will clear outstanding balance.',
                         helperStyle: TextStyle(
-                          color: remainingAfterPayment > 0 ? const Color(0xFFD97706) : const Color(0xFF16A34A),
+                          color: remainingAfterPayment > 0
+                              ? const Color(0xFFD97706)
+                              : const Color(0xFF16A34A),
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -2424,7 +2908,10 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                         labelText: 'Transaction Reference / Cheque No.',
                         hintText: 'e.g. UPI-123456 or Cheque #',
                         border: OutlineInputBorder(),
-                        contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -2436,7 +2923,10 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                       decoration: const InputDecoration(
                         labelText: 'Remarks / Notes',
                         border: OutlineInputBorder(),
-                        contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
                       ),
                     ),
                   ],
@@ -2452,18 +2942,25 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF16A34A),
                   foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
                 ),
                 onPressed: isSubmitting
                     ? null
                     : () async {
-                        double entered = double.tryParse(amountController.text) ?? 0.0;
+                        double entered =
+                            double.tryParse(amountController.text) ?? 0.0;
                         if (paymentType == 'FULL' || entered > maxOutstanding) {
                           entered = maxOutstanding;
                         }
                         if (entered <= 0 && maxOutstanding > 0) {
                           ScaffoldMessenger.of(ctx).showSnackBar(
-                            const SnackBar(content: Text('Payment amount must be greater than zero.')),
+                            const SnackBar(
+                              content: Text(
+                                'Payment amount must be greater than zero.',
+                              ),
+                            ),
                           );
                           return;
                         }
@@ -2478,7 +2975,10 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                           'notes': notesController.text.trim(),
                         };
 
-                        final res = await _orderRepository.recordOrderPayment(dbId, payload);
+                        final res = await _orderRepository.recordOrderPayment(
+                          dbId,
+                          payload,
+                        );
                         if (!mounted) return;
 
                         if (res['success'] == true) {
@@ -2490,21 +2990,46 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                           });
                           if (!mounted) return;
 
-                          final double remainingAfter = (maxOutstanding - entered).clamp(0.0, maxOutstanding);
-                          final payData = res['data'] is Map ? res['data'] as Map : null;
-                          final bool newPaid = (payData != null && payData['payment_collected'] == true) || remainingAfter <= 0.001;
-                          final double newAmtPaid = payData != null && payData['amount_paid'] != null
-                              ? (double.tryParse(payData['amount_paid'].toString()) ?? (totalAmount - remainingAfter))
+                          final double remainingAfter =
+                              (maxOutstanding - entered).clamp(
+                                0.0,
+                                maxOutstanding,
+                              );
+                          final payData = res['data'] is Map
+                              ? res['data'] as Map
+                              : null;
+                          final bool newPaid =
+                              (payData != null &&
+                                  payData['payment_collected'] == true) ||
+                              remainingAfter <= 0.001;
+                          final double newAmtPaid =
+                              payData != null && payData['amount_paid'] != null
+                              ? (double.tryParse(
+                                      payData['amount_paid'].toString(),
+                                    ) ??
+                                    (totalAmount - remainingAfter))
                               : (totalAmount - remainingAfter);
-                          final double newBalance = payData != null && payData['outstanding_balance'] != null
-                              ? (double.tryParse(payData['outstanding_balance'].toString()) ?? remainingAfter)
+                          final double newBalance =
+                              payData != null &&
+                                  payData['outstanding_balance'] != null
+                              ? (double.tryParse(
+                                      payData['outstanding_balance'].toString(),
+                                    ) ??
+                                    remainingAfter)
                               : remainingAfter;
-                          final bool newPartial = !newPaid && newAmtPaid > 0 && newBalance > 0;
+                          final bool newPartial =
+                              !newPaid && newAmtPaid > 0 && newBalance > 0;
 
                           setState(() {
                             order['payment_collected'] = newPaid;
-                            order['payment_status'] = newPaid ? 'paid' : (newPartial ? 'partial' : 'pending');
-                            order['payment'] = newPaid ? 'PAYMENT COLLECTED' : (newPartial ? 'PARTIALLY PAID' : 'PAYMENT PENDING');
+                            order['payment_status'] = newPaid
+                                ? 'paid'
+                                : (newPartial ? 'partial' : 'pending');
+                            order['payment'] = newPaid
+                                ? 'PAYMENT COLLECTED'
+                                : (newPartial
+                                      ? 'PARTIALLY PAID'
+                                      : 'PAYMENT PENDING');
                             order['amount_paid'] = newAmtPaid;
                             order['outstanding_amount'] = newBalance;
                             order['outstanding_balance'] = newBalance;
@@ -2513,7 +3038,9 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
 
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text('Payment of ₹$entered recorded successfully!'),
+                              content: Text(
+                                'Payment of ₹$entered recorded successfully!',
+                              ),
                               backgroundColor: const Color(0xFF16A34A),
                             ),
                           );
@@ -2523,7 +3050,10 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                           if (ctx.mounted) {
                             ScaffoldMessenger.of(ctx).showSnackBar(
                               SnackBar(
-                                content: Text(res['message']?.toString() ?? 'Failed to record payment'),
+                                content: Text(
+                                  res['message']?.toString() ??
+                                      'Failed to record payment',
+                                ),
                                 backgroundColor: Colors.red.shade700,
                               ),
                             );
@@ -2531,7 +3061,14 @@ class _FranchiseOrdersScreenState extends State<FranchiseOrdersScreen> {
                         }
                       },
                 child: isSubmitting
-                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
                     : const Text('Record Payment'),
               ),
             ],

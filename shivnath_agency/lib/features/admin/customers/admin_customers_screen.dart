@@ -381,14 +381,88 @@ class _AdminCustomersScreenState extends State<AdminCustomersScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
+          if (desktop)
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _searchController,
+                    onChanged: _onSearchChanged,
+                    decoration: InputDecoration(
+                      hintText: 'Search by Customer name, phone, email, CUST-ID, city, district...',
+                      prefixIcon: const Icon(Icons.search, color: Color(0xFF94A3B8)),
+                      suffixIcon: _searchController.text.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.clear, size: 18),
+                              onPressed: () {
+                                _searchController.clear();
+                                _onSearchChanged('');
+                              },
+                            )
+                          : null,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: const BorderSide(color: Color(0xFF0284C7), width: 1.5),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: 180,
+                  height: 44,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFCBD5E1)),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        isExpanded: true,
+                        value: _statusFilter,
+                      icon: const Icon(Icons.arrow_drop_down, color: Color(0xFF64748B)),
+                      style: const TextStyle(fontSize: 13, color: Color(0xFF1E293B), fontWeight: FontWeight.w600),
+                      onChanged: (val) {
+                        if (val != null) {
+                          setState(() {
+                            _statusFilter = val;
+                            _currentPage = 1;
+                          });
+                          _loadCustomers();
+                        }
+                      },
+                      items: const [
+                        DropdownMenuItem(value: 'All', child: Text('Status: All', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'active', child: Text('Active Only', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'inactive', child: Text('Inactive', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'hold', child: Text('On Hold', overflow: TextOverflow.ellipsis)),
+                      ],
+                    ),
+                  ),
+                ),
+                ),
+              ],
+            )
+          else
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
                   controller: _searchController,
                   onChanged: _onSearchChanged,
                   decoration: InputDecoration(
-                    hintText: 'Search by Customer name, phone, email, CUST-ID, city, district...',
+                    hintText: 'Search customer, phone, city...',
                     prefixIcon: const Icon(Icons.search, color: Color(0xFF94A3B8)),
                     suffixIcon: _searchController.text.isNotEmpty
                         ? IconButton(
@@ -405,50 +479,42 @@ class _AdminCustomersScreenState extends State<AdminCustomersScreen> {
                       borderRadius: BorderRadius.circular(8),
                       borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
                     ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      borderSide: const BorderSide(color: Color(0xFF0284C7), width: 1.5),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  height: 44,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFCBD5E1)),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      isExpanded: true,
+                      value: _statusFilter,
+                      icon: const Icon(Icons.arrow_drop_down, color: Color(0xFF64748B)),
+                      style: const TextStyle(fontSize: 13, color: Color(0xFF1E293B), fontWeight: FontWeight.w600),
+                      onChanged: (val) {
+                        if (val != null) {
+                          setState(() {
+                            _statusFilter = val;
+                            _currentPage = 1;
+                          });
+                          _loadCustomers();
+                        }
+                      },
+                      items: const [
+                        DropdownMenuItem(value: 'All', child: Text('Status: All', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'active', child: Text('Active Only', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'inactive', child: Text('Inactive', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'hold', child: Text('On Hold', overflow: TextOverflow.ellipsis)),
+                      ],
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Container(
-                height: 44,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFFCBD5E1)),
-                ),
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: _statusFilter,
-                    icon: const Icon(Icons.arrow_drop_down, color: Color(0xFF64748B)),
-                    style: const TextStyle(fontSize: 13, color: Color(0xFF1E293B), fontWeight: FontWeight.w600),
-                    onChanged: (val) {
-                      if (val != null) {
-                        setState(() {
-                          _statusFilter = val;
-                          _currentPage = 1;
-                        });
-                        _loadCustomers();
-                      }
-                    },
-                    items: const [
-                      DropdownMenuItem(value: 'All', child: Text('Status: All', overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(value: 'active', child: Text('Active Only', overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(value: 'inactive', child: Text('Inactive', overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(value: 'hold', child: Text('On Hold', overflow: TextOverflow.ellipsis)),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
+              ],
+            ),
         ],
       ),
     );

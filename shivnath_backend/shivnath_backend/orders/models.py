@@ -1014,6 +1014,7 @@ class CustomBrandedOrderRequest(models.Model):
         ('submitted', 'Submitted'),
         ('under_review', 'Under Review'),
         ('quoted', 'Quoted'),
+        ('revision_requested', 'Revision Requested'),
         ('accepted', 'Accepted'),
         ('rejected', 'Rejected'),
         ('converted', 'Converted to Order'),
@@ -1038,8 +1039,35 @@ class CustomBrandedOrderRequest(models.Model):
         default='BOTTLE',
         help_text="BOTTLE or JAR"
     )
+    bottle_type = models.CharField(
+        max_length=80,
+        blank=True,
+        default='Standard PET',
+        help_text="Bottle material/finish (e.g. Standard PET, Premium Clear PET)"
+    )
+    packaging_type = models.CharField(
+        max_length=120,
+        blank=True,
+        default='Master Carton (Peti)',
+        help_text="Outer packaging type (e.g. Shrink Wrap Pack, Master Carton (Peti))"
+    )
+    units_per_peti = models.PositiveIntegerField(
+        default=24,
+        help_text="Number of bottles/units per Peti/Box"
+    )
+    peti_quantity = models.PositiveIntegerField(
+        default=0,
+        help_text="Requested number of Peti/Boxes (0 if unit-based)"
+    )
     quantity = models.PositiveIntegerField(
-        help_text="Requested quantity (minimum 1)"
+        help_text="Requested total units (minimum 1)"
+    )
+    idempotency_key = models.CharField(
+        max_length=120,
+        blank=True,
+        default='',
+        db_index=True,
+        help_text="Client-generated key to prevent duplicate request submissions"
     )
     label_requirement = models.TextField(
         blank=True,
@@ -1104,8 +1132,10 @@ class CustomOrderQuotation(models.Model):
     STATUS_CHOICES = [
         ('DRAFT', 'Draft'),
         ('SENT', 'Sent to Customer'),
+        ('REVISION_REQUESTED', 'Revision Requested'),
         ('ACCEPTED', 'Accepted by Customer'),
         ('REJECTED', 'Rejected'),
+        ('EXPIRED', 'Expired'),
         ('SUPERSEDED', 'Superseded by Revision'),
     ]
 
@@ -1141,8 +1171,13 @@ class CustomOrderQuotation(models.Model):
     # Computed Totals
     total_cost = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), help_text="Total direct & indirect cost (C)")
     selling_price_before_charges = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), help_text="Selling price before separate charges")
+    subtotal_before_gst = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), help_text="Taxable subtotal before GST")
+    gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('18.00'), help_text="GST percentage applied to quotation")
+    gst_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), help_text="GST amount in INR")
+    is_gst_inclusive = models.BooleanField(default=False, help_text="Whether quoted total is GST-inclusive")
     final_quotation_total = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), help_text="Final quotation grand total")
     unit_quotation_price = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'), help_text="Per-unit quotation rate")
+    peti_quotation_price = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'), help_text="Per-Peti/Box quotation rate")
 
     # Safeguards & Customer View
     include_breakdown_to_customer = models.BooleanField(default=False, help_text="Whether to show itemized internal cost breakdown to customer")
@@ -1152,6 +1187,7 @@ class CustomOrderQuotation(models.Model):
     delivery_estimate_days = models.PositiveIntegerField(default=7)
     admin_notes = models.TextField(blank=True, default='', help_text="Internal Admin notes (never shown to customer)")
     customer_notes = models.TextField(blank=True, default='', help_text="Customer-facing terms & conditions")
+    revision_reason = models.TextField(blank=True, default='', help_text="Customer revision/rejection reason")
 
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='DRAFT')
     accepted_at = models.DateTimeField(null=True, blank=True)
@@ -1168,21 +1204,37 @@ class CustomOrderQuotation(models.Model):
     class Meta:
         ordering = ['request', '-version']
 
-    def calculate_totals(self, quantity=None):
+    @property
+    def is_expired(self):
+        if self.status == 'EXPIRED':
+            return True
+        if self.valid_until and self.status == 'SENT':
+            from django.utils import timezone
+            return timezone.localdate() > self.valid_until
+        return False
+
+    def calculate_totals(self, quantity=None, peti_quantity=None, units_per_peti=None):
         """
         Calculates authoritative totals:
-        C = direct & indirect costs
+        C = 8 direct & indirect internal costs
         Margin: selling_before = C / (1 - M / 100)
         Markup: selling_before = C * (1 + M / 100)
-        final_total = selling_before + F (other_charges)
+        subtotal_before_gst = selling_before + F (other_charges)
+        GST: added on top unless is_gst_inclusive=True
+        final_total = subtotal_before_gst + gst_amount (or subtotal if inclusive)
         unit_price = final_total / Q
+        peti_price = final_total / peti_qty (or unit_price * units_per_peti)
         """
         if quantity is None:
             quantity = self.request.quantity
         if quantity <= 0:
             raise ValueError("Quantity must be greater than zero.")
+        if peti_quantity is None:
+            peti_quantity = getattr(self.request, 'peti_quantity', 0) or 0
+        if units_per_peti is None:
+            units_per_peti = getattr(self.request, 'units_per_peti', 24) or 24
 
-        # Total Cost C
+        # Total Cost C (all 8 internal cost components)
         c = (
             self.bottle_water_cost +
             self.sticker_material_cost +
@@ -1202,21 +1254,36 @@ class CustomOrderQuotation(models.Model):
                 raise ValueError("Margin percentage must be less than 100%.")
             if p < Decimal('0.00'):
                 raise ValueError("Margin percentage cannot be negative.")
-            # selling = C / (1 - M / 100)
             denominator = Decimal('1.00') - (p / Decimal('100.00'))
             selling_before = c / denominator
         else:  # MARKUP
             if p < Decimal('0.00'):
                 raise ValueError("Markup percentage cannot be negative.")
-            # selling = C * (1 + M / 100)
             selling_before = c * (Decimal('1.00') + (p / Decimal('100.00')))
 
         self.selling_price_before_charges = selling_before.quantize(Decimal('0.01'))
-        
-        # Final quotation total = selling_before + F
-        final_total = self.selling_price_before_charges + self.other_charges
-        self.final_quotation_total = final_total.quantize(Decimal('0.01'))
-        
+
+        # Taxable / pre-GST total = selling_before + F (other_charges)
+        pre_gst_total = (self.selling_price_before_charges + self.other_charges).quantize(Decimal('0.01'))
+        rate = self.gst_rate if self.gst_rate is not None else Decimal('0.00')
+        if rate < Decimal('0.00'):
+            raise ValueError("GST rate cannot be negative.")
+
+        if self.is_gst_inclusive and rate > Decimal('0.00'):
+            divisor = Decimal('1.00') + (rate / Decimal('100.00'))
+            taxable = (pre_gst_total / divisor).quantize(Decimal('0.01'))
+            self.subtotal_before_gst = taxable
+            self.gst_amount = (pre_gst_total - taxable).quantize(Decimal('0.01'))
+            self.final_quotation_total = pre_gst_total
+        else:
+            self.subtotal_before_gst = pre_gst_total
+            self.gst_amount = ((pre_gst_total * rate) / Decimal('100.00')).quantize(Decimal('0.01'))
+            self.final_quotation_total = (self.subtotal_before_gst + self.gst_amount).quantize(Decimal('0.01'))
+
         # Per unit = Final total / Q
         self.unit_quotation_price = (self.final_quotation_total / Decimal(str(quantity))).quantize(Decimal('0.01'))
+        if peti_quantity > 0:
+            self.peti_quotation_price = (self.final_quotation_total / Decimal(str(peti_quantity))).quantize(Decimal('0.01'))
+        else:
+            self.peti_quotation_price = (self.unit_quotation_price * Decimal(str(max(1, units_per_peti)))).quantize(Decimal('0.01'))
         return self.final_quotation_total

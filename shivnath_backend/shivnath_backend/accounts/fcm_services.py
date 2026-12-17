@@ -1434,3 +1434,217 @@ def notify_quotation_status_update(quotation, action='accepted', actor_name='', 
             notification_type=f'quotation_{action}',
             reference_id=quotation.id
         )
+
+
+def notify_custom_pack_request_created(custom_req):
+    """
+    Triggered when a Customer submits a Custom Branded Pack request.
+    Creates AdminNotification (with dedup) and sends FCM push to all Admins.
+    Never raises on notification/Firebase failure.
+    """
+    if not custom_req:
+        return
+    cust = custom_req.customer
+    cust_name = (cust.get_full_name() or cust.username) if cust else 'Customer'
+    qty_label = f"{custom_req.peti_quantity} Peti ({custom_req.quantity} units)" if getattr(custom_req, 'peti_quantity', 0) > 0 else f"{custom_req.quantity} units"
+    title = f"New Custom Pack Request #{custom_req.id}"
+    body = f"{cust_name} requested {qty_label} of {custom_req.bottle_size} for \"{custom_req.client_name}\"."
+
+    try:
+        from accounts.models import AdminNotification, publish_system_event
+        AdminNotification.objects.get_or_create(
+            notification_type='custom_pack_request',
+            reference_id=custom_req.id,
+            defaults={'title': title, 'message': body},
+        )
+        publish_system_event(
+            'custom_pack.requested',
+            {
+                'request_id': custom_req.id,
+                'client_name': custom_req.client_name,
+                'customer_name': cust_name,
+                'bottle_size': custom_req.bottle_size,
+                'quantity': custom_req.quantity,
+            },
+        )
+    except Exception:
+        logger.exception("FCM: Failed to create AdminNotification for CustomBrandedOrderRequest #%s", custom_req.id)
+
+    try:
+        all_admins = _get_all_admins()
+        send_fcm_notification(
+            users=all_admins,
+            title=title,
+            body=body,
+            data={
+                'event_type': 'custom_pack_request',
+                'entity_type': 'custom_request',
+                'custom_request_id': custom_req.id,
+                'screen': 'admin_custom_pack',
+                'role': 'admin',
+                'click_action': 'FLUTTER_NOTIFICATION_CLICK',
+            },
+            notification_type='custom_pack_request',
+            reference_id=custom_req.id,
+            idempotency_key=f"custom_pack_req_{custom_req.id}",
+            role_target='admin',
+        )
+    except Exception:
+        logger.exception("FCM: Failed to send FCM for CustomBrandedOrderRequest #%s", custom_req.id)
+
+
+def notify_custom_pack_quotation_sent(quotation):
+    """
+    Triggered when an Admin sends a CustomOrderQuotation (version vN) to a Customer.
+    Creates CustomerNotification and sends FCM push to the owning Customer only.
+    """
+    if not quotation or not quotation.request or not quotation.request.customer:
+        return
+    custom_req = quotation.request
+    customer_user = custom_req.customer
+    total = float(quotation.final_quotation_total or 0)
+    title = f"Custom Pack Quotation Ready (v{quotation.version})"
+    body = f"Quotation for \"{custom_req.client_name}\" ({custom_req.bottle_size}) is ₹{total:,.2f}. Tap to review & accept."
+
+    try:
+        from accounts.models import CustomerNotification
+        CustomerNotification.objects.create(
+            customer=customer_user,
+            title=title,
+            message=body,
+            notification_type='custom_quotation',
+            reference_id=custom_req.id,
+        )
+    except Exception:
+        logger.exception("FCM: Failed to create CustomerNotification for CustomOrderQuotation #%s", quotation.id)
+
+    try:
+        send_fcm_notification(
+            users=[customer_user],
+            title=title,
+            body=body,
+            data={
+                'event_type': 'custom_quotation_sent',
+                'entity_type': 'custom_quotation',
+                'custom_request_id': custom_req.id,
+                'quotation_id': quotation.id,
+                'version': quotation.version,
+                'screen': 'customer_custom_pack',
+                'role': 'customer',
+                'click_action': 'FLUTTER_NOTIFICATION_CLICK',
+            },
+            notification_type='custom_quotation_sent',
+            reference_id=quotation.id,
+            idempotency_key=f"custom_quote_sent_{quotation.id}_v{quotation.version}",
+            role_target='customer',
+        )
+    except Exception:
+        logger.exception("FCM: Failed to send FCM for CustomOrderQuotation #%s", quotation.id)
+
+
+def notify_custom_pack_quotation_action(quotation, action='accepted', order=None, reason=''):
+    """
+    Triggered when a Customer accepts, rejects, or requests revision on a CustomOrderQuotation.
+    Creates AdminNotification and sends FCM push to Admins.
+    """
+    if not quotation or not quotation.request:
+        return
+    custom_req = quotation.request
+    cust = custom_req.customer
+    cust_name = (cust.get_full_name() or cust.username) if cust else 'Customer'
+    total = float(quotation.final_quotation_total or 0)
+
+    if action == 'accepted':
+        title = f"Custom Quotation Accepted -> {order.order_code if order else 'New Order'}"
+        body = f"{cust_name} accepted v{quotation.version} quotation for \"{custom_req.client_name}\" (₹{total:,.2f})."
+        ref_id = order.id if order else custom_req.id
+        notif_type = 'custom_quotation_accepted'
+    elif action == 'revision_requested':
+        title = f"Custom Pack Revision Requested (#{custom_req.id})"
+        body = f"{cust_name} requested revision on v{quotation.version} for \"{custom_req.client_name}\": {reason or 'No reason specified'}"
+        ref_id = custom_req.id
+        notif_type = 'custom_quotation_revision'
+    else:
+        title = f"Custom Quotation Rejected (#{custom_req.id})"
+        body = f"{cust_name} rejected v{quotation.version} quotation for \"{custom_req.client_name}\": {reason or 'No reason specified'}"
+        ref_id = custom_req.id
+        notif_type = 'custom_quotation_rejected'
+
+    try:
+        from accounts.models import AdminNotification
+        AdminNotification.objects.create(
+            title=title,
+            message=body,
+            notification_type=notif_type,
+            reference_id=ref_id,
+        )
+    except Exception:
+        logger.exception("FCM: Failed to create AdminNotification for CustomOrderQuotation #%s action=%s", quotation.id, action)
+
+    try:
+        all_admins = _get_all_admins()
+        send_fcm_notification(
+            users=all_admins,
+            title=title,
+            body=body,
+            data={
+                'event_type': notif_type,
+                'entity_type': 'order' if (action == 'accepted' and order) else 'custom_request',
+                'custom_request_id': custom_req.id,
+                'quotation_id': quotation.id,
+                'order_id': order.id if order else None,
+                'order_code': order.order_code if order else None,
+                'action': action,
+                'screen': 'admin_custom_pack',
+                'role': 'admin',
+                'click_action': 'FLUTTER_NOTIFICATION_CLICK',
+            },
+            notification_type=notif_type,
+            reference_id=ref_id,
+            idempotency_key=f"custom_quote_{action}_{quotation.id}",
+            role_target='admin',
+        )
+    except Exception:
+        logger.exception("FCM: Failed to send FCM for CustomOrderQuotation #%s action=%s", quotation.id, action)
+
+
+def notify_custom_pack_quotation_expired(quotation):
+    """
+    Notifies Customer & Admins when a SENT CustomOrderQuotation expires on valid_until.
+    """
+    if not quotation or not quotation.request or not quotation.request.customer:
+        return
+    custom_req = quotation.request
+    title = f"Custom Pack Quotation Expired (#{custom_req.id})"
+    body = f"Quotation v{quotation.version} for \"{custom_req.client_name}\" expired on {quotation.valid_until}. Request a revised quote anytime."
+    try:
+        from accounts.models import CustomerNotification
+        CustomerNotification.objects.get_or_create(
+            customer=custom_req.customer,
+            notification_type='custom_quotation_expired',
+            reference_id=quotation.id,
+            defaults={'title': title, 'message': body},
+        )
+    except Exception:
+        logger.exception("FCM: Failed to create expiry CustomerNotification for quotation #%s", quotation.id)
+    try:
+        send_fcm_notification(
+            users=[custom_req.customer],
+            title=title,
+            body=body,
+            data={
+                'event_type': 'custom_quotation_expired',
+                'entity_type': 'custom_quotation',
+                'custom_request_id': custom_req.id,
+                'quotation_id': quotation.id,
+                'screen': 'customer_custom_pack',
+                'role': 'customer',
+                'click_action': 'FLUTTER_NOTIFICATION_CLICK',
+            },
+            notification_type='custom_quotation_expired',
+            reference_id=quotation.id,
+            idempotency_key=f"custom_quote_expired_{quotation.id}",
+            role_target='customer',
+        )
+    except Exception:
+        logger.exception("FCM: Failed to send expiry FCM for quotation #%s", quotation.id)

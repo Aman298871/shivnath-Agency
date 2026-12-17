@@ -43,6 +43,7 @@ export default function Sidebar({ isOpen, onClose }) {
     { name: 'Suppliers', path: '/suppliers', icon: Truck, module: 'inventory', action: 'view' },
     { name: 'Plant Stock & Dispatch', path: '/plant-stock', icon: Factory, module: 'inventory', action: 'view' },
     { name: 'Quotations', path: '/quotations', icon: FileText, module: 'billing', action: 'view' },
+    { name: 'Custom Pack Requests', path: '/custom-pack-requests', icon: Package, module: 'billing', action: 'view' },
     { name: 'MOQ & Delivery Slabs', path: '/moq-delivery', icon: Layers, module: 'moq', action: 'view' },
     { name: 'Billing & Payments', path: '/billing', icon: Receipt, module: 'billing', action: 'view' },
     { name: 'Reports & Daily P&L', path: '/reports', icon: BarChart3, module: 'reports', action: 'view' },

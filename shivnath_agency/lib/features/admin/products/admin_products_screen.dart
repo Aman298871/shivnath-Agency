@@ -243,62 +243,81 @@ class _AdminProductsScreenState extends State<AdminProductsScreen> {
   }
 
   Widget _buildHeader(bool desktop) {
-    return Row(
+    const titleBlock = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Products',
-                style: TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.w800,
-                  color: Color(0xFF111827),
-                ),
-              ),
-              SizedBox(height: 5),
-              Text(
-                'Manage finished products and pricing',
-                style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
-              ),
-            ],
+        Text(
+          'Products',
+          style: TextStyle(
+            fontSize: 28,
+            fontWeight: FontWeight.w800,
+            color: Color(0xFF111827),
           ),
         ),
-        Wrap(
-          spacing: 10,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                side: const BorderSide(color: Color(0xFF0284C7)),
-                foregroundColor: const Color(0xFF0284C7),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        SizedBox(height: 5),
+        Text(
+          'Manage finished products and pricing',
+          style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+        ),
+      ],
+    );
+    final actionsWrap = Wrap(
+      spacing: 10,
+      runSpacing: 10,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            side: const BorderSide(color: Color(0xFF0284C7)),
+            foregroundColor: const Color(0xFF0284C7),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+          onPressed: () => PackagingRulesDialog.show(context, products: products),
+          icon: const Icon(Icons.inventory_rounded, size: 18),
+          label: const Flexible(
+            child: Text(
+              'Packaging & MOQ Rules',
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ),
+        if (desktop && _canCreateProduct)
+          SizedBox(
+            width: 150,
+            height: 44,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                minimumSize: const Size(150, 44),
+                maximumSize: const Size(150, 44),
+                backgroundColor: const Color(0xFF0284C7),
+                foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
-              onPressed: () => PackagingRulesDialog.show(context, products: products),
-              icon: const Icon(Icons.inventory_rounded, size: 18),
-              label: const Text('Packaging & MOQ Rules', style: TextStyle(fontWeight: FontWeight.w700)),
+              onPressed: _openProductForm,
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text('Add Product', maxLines: 1, softWrap: false),
             ),
-            if (desktop && _canCreateProduct)
-              SizedBox(
-                width: 150,
-                height: 44,
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    minimumSize: const Size(150, 44),
-                    maximumSize: const Size(150, 44),
-                    backgroundColor: const Color(0xFF0284C7),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                  onPressed: _openProductForm,
-                  icon: const Icon(Icons.add_rounded, size: 18),
-                  label: const Text('Add Product', maxLines: 1, softWrap: false),
-                ),
-              ),
-          ],
-        ),
+          ),
+      ],
+    );
+
+    if (!desktop) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          titleBlock,
+          const SizedBox(height: 12),
+          actionsWrap,
+        ],
+      );
+    }
+
+    return Row(
+      children: [
+        const Expanded(child: titleBlock),
+        actionsWrap,
       ],
     );
   }

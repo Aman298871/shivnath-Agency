@@ -529,58 +529,66 @@ class _CustomerMainScreenState extends State<CustomerMainScreen> {
                       // HEADER BRAND
                       // =============================================
 
-                      Row(
-                        children: [
-                          Container(
-                            width: 44,
-                            height: 44,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFE0F2FE),
-                              borderRadius: BorderRadius.circular(13),
-                            ),
-                            child: const Icon(
-                              Icons.water_drop_rounded,
-                              size: 26,
-                              color: Color(0xFF0284C7),
-                            ),
-                          ),
-                          const SizedBox(width: 13),
-                          const Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                AppConstants.appName,
-                                style: TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF0F172A),
-                                ),
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFE0F2FE),
+                                borderRadius: BorderRadius.circular(13),
                               ),
-                              SizedBox(height: 3),
-                              Text(
-                                AppConstants.appTagline,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF0284C7),
-                                ),
+                              child: const Icon(
+                                Icons.water_drop_rounded,
+                                size: 26,
+                                color: Color(0xFF0284C7),
                               ),
-                            ],
-                          ),
-                        ],
+                            ),
+                            const SizedBox(width: 13),
+                            const Flexible(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    AppConstants.appName,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                  SizedBox(height: 3),
+                                  Text(
+                                    AppConstants.appTagline,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF0284C7),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
 
-                      const Spacer(),
+                      const SizedBox(width: 16),
 
                       // =============================================
                       // SEARCH
                       // =============================================
 
-                      SizedBox(
-                        width: 310,
-                        height: 44,
-                        child: TextField(
+                      Flexible(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 280),
+                          child: SizedBox(
+                            height: 44,
+                            child: TextField(
                           decoration: InputDecoration(
                             hintText: 'Search products, orders...',
                             prefixIcon: const Icon(
@@ -611,6 +619,8 @@ class _CustomerMainScreenState extends State<CustomerMainScreen> {
                                 color: Color(0xFF0284C7),
                               ),
                             ),
+                          ),
+                        ),
                           ),
                         ),
                       ),

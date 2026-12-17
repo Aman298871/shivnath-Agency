@@ -350,10 +350,17 @@ class RecordPaymentAPIView(views.APIView):
         if hasattr(user, 'profile') and user.profile.role == 'stock_manager':
             return Response({'success': False, 'message': 'Stock managers cannot record invoice payments.'}, status=status.HTTP_403_FORBIDDEN)
 
-        if not (user.is_superuser or (hasattr(user, 'profile') and user.profile.role == 'super_admin')):
+        if not (user.is_superuser or (hasattr(user, 'profile') and user.profile.role in ['admin', 'super_admin'])):
             from accounts.permissions import check_granular_permission
             if not check_granular_permission(user, 'billing', 'edit'):
                 return Response({'success': False, 'message': "Permission Denied: Missing 'billing:edit' privilege."}, status=status.HTTP_403_FORBIDDEN)
+
+        if hasattr(user, 'profile') and user.profile.role == 'franchise' and not user.is_superuser:
+            inv_obj = get_object_or_404(Invoice, id=invoice_id)
+            fp = getattr(user, 'franchise_profile', None)
+            ord_obj = getattr(inv_obj, 'order', None)
+            if not fp or not ord_obj or ord_obj.serving_franchise_id != fp.id or getattr(ord_obj, 'order_source', '') in ('DIRECT_COMPANY', 'ADMIN_DIRECT', 'WEBSITE', 'WATER_WALLET', 'WATER_WALLET_REDEMPTION'):
+                return Response({'success': False, 'message': 'Unauthorized to record payment for this invoice.'}, status=status.HTTP_403_FORBIDDEN)
 
         amount = request.data.get('amount')
         payment_method = request.data.get('payment_method', 'UPI')
@@ -765,7 +772,11 @@ class RecordOrderPaymentAPIView(views.APIView):
         if not user.is_superuser and role not in ['admin', 'super_admin']:
             fp = getattr(user, 'franchise_profile', None)
             if role == 'franchise':
-                if not fp or (order.serving_franchise != fp and order.registered_franchise != fp):
+                if (
+                    not fp
+                    or order.serving_franchise_id != fp.id
+                    or getattr(order, 'order_source', '') in ('DIRECT_COMPANY', 'ADMIN_DIRECT', 'WEBSITE', 'WATER_WALLET', 'WATER_WALLET_REDEMPTION')
+                ):
                     return Response({'error': 'Unauthorized to view payments for this order.'}, status=status.HTTP_403_FORBIDDEN)
             elif role == 'customer':
                 if order.created_by != user:
@@ -844,7 +855,11 @@ class RecordOrderPaymentAPIView(views.APIView):
         if not user.is_superuser and role not in ['admin', 'super_admin']:
             fp = getattr(user, 'franchise_profile', None)
             if role == 'franchise':
-                if not fp or (order.serving_franchise != fp and order.registered_franchise != fp):
+                if (
+                    not fp
+                    or order.serving_franchise_id != fp.id
+                    or getattr(order, 'order_source', '') in ('DIRECT_COMPANY', 'ADMIN_DIRECT', 'WEBSITE', 'WATER_WALLET', 'WATER_WALLET_REDEMPTION')
+                ):
                     return Response({'error': 'Unauthorized to collect payment for this order.'}, status=status.HTTP_403_FORBIDDEN)
             else:
                 return Response({'error': 'Unauthorized to record payments.'}, status=status.HTTP_403_FORBIDDEN)

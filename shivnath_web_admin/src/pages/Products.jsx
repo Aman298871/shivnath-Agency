@@ -254,6 +254,7 @@ export default function Products() {
       if (img.includes('250')) return '/products/bhoomi_250ml.png';
       if (img.includes('500')) return '/products/bhoomi_500ml.png';
       if (img.includes('1l') || img.includes('1000')) return '/products/bhoomi_1l.png';
+      if (img.includes('20l') || img.includes('jar')) return '/products/shv_20l.jpg';
       return `${API_BASE_URL}/${img.replace(/^\//, '')}`;
     }
     const n = (prod.name || '').toLowerCase();
@@ -262,6 +263,7 @@ export default function Products() {
     if (n.includes('250') || s.includes('250')) return '/products/bhoomi_250ml.png';
     if (n.includes('500') || s.includes('500')) return '/products/bhoomi_500ml.png';
     if (n.includes('1 litre') || n.includes('1l') || s.includes('1l')) return '/products/bhoomi_1l.png';
+    if (n.includes('20l') || n.includes('20 litre') || n.includes('jar') || s.includes('20l') || s.includes('jar')) return '/products/shv_20l.jpg';
     return null;
   };
 

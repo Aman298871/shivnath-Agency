@@ -367,6 +367,8 @@ class AdminCustomerListView(APIView):
                     'service_status': rel.service_status if rel else 'active',
                     'wallet_balance': float(wallet.balance) if wallet else 0.0,
                     'gstin': prof.gstin if prof else '',
+                    'total_orders_count': u.total_orders_count,
+                    'total_spent': float(u.total_spent),
                     'metrics': {
                         'total_orders': u.total_orders_count,
                         'delivered_orders': u.delivered_orders_count,

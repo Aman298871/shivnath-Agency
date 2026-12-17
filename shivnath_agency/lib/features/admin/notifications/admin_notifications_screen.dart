@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../core/repositories/app_repositories.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../../customer/orders/order_detail_screen.dart';
+import '../orders/admin_custom_pack_requests_screen.dart';
 
 class AdminNotificationsScreen extends StatefulWidget {
   const AdminNotificationsScreen({super.key});
@@ -345,7 +346,16 @@ class _AdminNotificationsScreenState extends State<AdminNotificationsScreen> {
     final type = (item['notification_type'] ?? item['type'] ?? 'general').toString();
     final time = (item['created_at'] ?? item['time'] ?? '').toString();
     final title = (item['title'] ?? '').toString();
-    final isOrderNotif = type == 'order' || type == 'bulk_order' || type == 'order_placed' || title.toLowerCase().contains('order');
+    final isCustomPackNotif =
+        type == 'custom_pack_request' ||
+        type.contains('custom_pack') ||
+        title.toLowerCase().contains('custom pack');
+    final isOrderNotif =
+        !isCustomPackNotif &&
+        (type == 'order' ||
+            type == 'bulk_order' ||
+            type == 'order_placed' ||
+            title.toLowerCase().contains('order'));
     final rawRefId = item['reference_id'] ?? item['order_id'];
     final refId = rawRefId is int ? rawRefId : int.tryParse('$rawRefId') ?? 0;
 
@@ -360,7 +370,16 @@ class _AdminNotificationsScreenState extends State<AdminNotificationsScreen> {
           _authRepository.markNotificationsAsRead(id: notifId);
         }
       }
-      if (isOrderNotif && refId > 0) {
+      if (isCustomPackNotif) {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => AdminCustomPackRequestsScreen(
+              initialRequestId: refId > 0 ? refId : null,
+            ),
+          ),
+        );
+      } else if (isOrderNotif && refId > 0) {
         Navigator.push(
           context,
           MaterialPageRoute(

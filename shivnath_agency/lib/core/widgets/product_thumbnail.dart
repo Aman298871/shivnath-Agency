@@ -115,32 +115,23 @@ class ProductThumbnail extends StatelessWidget {
     final resolvedBorderRadius = borderRadius ?? BorderRadius.circular(12);
 
     Widget imageWidget;
-    // Always load bundled HD bottle assets immediately when available for 0-delay offline rendering,
-    // or when network fails.
-    if (fallbackAsset.isNotEmpty && fallbackAsset.startsWith('assets/images/products/')) {
-      imageWidget = Image.asset(
-        fallbackAsset,
+    // Prefer authoritative backend network URL when present, falling back cleanly
+    // to bundled local HD assets if offline or on error.
+    if (imageUrl != null && imageUrl!.isNotEmpty) {
+      imageWidget = Image.network(
+        imageUrl!,
         fit: fit,
         errorBuilder: (context, error, stackTrace) {
-          if (imageUrl != null && imageUrl!.isNotEmpty) {
-            return Image.network(
-              imageUrl!,
-              fit: fit,
-              errorBuilder: (c, e, s) => _iconFallback(),
-            );
+          if (fallbackAsset.isNotEmpty) {
+            return _assetFallback(fallbackAsset);
           }
           return _iconFallback();
         },
       );
-    } else if (imageUrl != null && imageUrl!.isNotEmpty) {
-      imageWidget = Image.network(
-        imageUrl!,
-        fit: fit,
-        errorBuilder: (context, error, stackTrace) =>
-            _assetFallback(fallbackAsset),
-      );
-    } else {
+    } else if (fallbackAsset.isNotEmpty) {
       imageWidget = _assetFallback(fallbackAsset);
+    } else {
+      imageWidget = _iconFallback();
     }
 
     return Container(

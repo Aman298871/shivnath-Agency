@@ -47,8 +47,8 @@ export default function Customers() {
         setSummary({
           total_customers: results.length,
           active_customers: results.filter((c) => c.is_active !== false).length,
-          total_orders: results.reduce((s, c) => s + Number(c.total_orders_count || 0), 0),
-          total_revenue: results.reduce((s, c) => s + Number(c.total_spent || 0), 0),
+          total_orders: results.reduce((s, c) => s + Number(c.metrics?.total_orders ?? c.total_orders_count ?? 0), 0),
+          total_revenue: results.reduce((s, c) => s + Number(c.metrics?.total_spent ?? c.total_spent ?? 0), 0),
         });
       }
     } catch (err) {
@@ -223,8 +223,8 @@ export default function Customers() {
                       </div>
                     </td>
                     <td className="py-3.5">
-                      <div className="font-bold text-slate-900">₹{Number(c.total_spent || 0).toLocaleString('en-IN')}</div>
-                      <div className="text-[11px] text-slate-500">{c.total_orders_count ?? 0} orders</div>
+                      <div className="font-bold text-slate-900">₹{Number(c.metrics?.total_spent ?? c.total_spent ?? 0).toLocaleString('en-IN')}</div>
+                      <div className="text-[11px] text-slate-500">{c.metrics?.total_orders ?? c.total_orders_count ?? 0} orders</div>
                     </td>
                     <td className="py-3.5">
                       <StatusBadge status={c.status || (c.is_active === false ? 'INACTIVE' : 'ACTIVE')} />

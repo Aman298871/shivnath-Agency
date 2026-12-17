@@ -14,9 +14,12 @@ export const NewOrderAlertModal = ({ order, isOpen, onClose, onOpenOrder, queueC
   const totalAmount = order.grand_total ?? order.total_amount ?? order.amount ?? 0;
   const items = Array.isArray(order.items) ? order.items : [];
   const orderSource = String(order.order_source || 'DIRECT_COMPANY').toUpperCase();
-  const isWebsite = orderSource === 'WEBSITE';
+  const isCustomPack = Boolean(order._isCustomPack) || orderSource === 'CUSTOM_PACK';
+  const isWebsite = !isCustomPack && orderSource === 'WEBSITE';
   const sourceDomain = order.source_domain || (order.source_channel === 'WATERWALA_WEBSITE' ? 'waterwala.com' : '');
-  const fulfillmentType = isWebsite
+  const fulfillmentType = isCustomPack
+    ? (order.items_summary || 'Custom Branded Pack • Quotation Required')
+    : isWebsite
     ? (sourceDomain ? `Website — ${sourceDomain}` : 'Public Website Order (Awaiting Admin Confirmation)')
     : (order.fulfillment_type || order.fulfillment || order.serving_franchise_name || 'Shivnath Agency (Central Fulfillment)');
 
@@ -33,7 +36,13 @@ export const NewOrderAlertModal = ({ order, isOpen, onClose, onOpenOrder, queueC
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={isWebsite ? (sourceDomain ? `🌐 New Website Order — ${sourceDomain}` : '🌐 New Website Order Received!') : '🚨 New Customer Order Awaiting Fulfillment!'}
+      title={
+        isCustomPack
+          ? '📦 New Custom Package Request Received!'
+          : isWebsite
+          ? (sourceDomain ? `🌐 New Website Order — ${sourceDomain}` : '🌐 New Website Order Received!')
+          : '🚨 New Customer Order Awaiting Fulfillment!'
+      }
       size="md"
     >
       <div className="space-y-4">
@@ -62,7 +71,9 @@ export const NewOrderAlertModal = ({ order, isOpen, onClose, onOpenOrder, queueC
             </div>
           </div>
           <div className="text-right">
-            <span className="text-base font-extrabold text-sky-700">₹{Number(totalAmount).toFixed(2)}</span>
+            <span className="text-base font-extrabold text-sky-700">
+              {isCustomPack ? 'Quotation Req.' : `₹${Number(totalAmount).toFixed(2)}`}
+            </span>
             <span className="block text-[10px] font-semibold uppercase text-amber-700 bg-amber-100/80 px-2 py-0.5 rounded-full mt-0.5">
               Action Required
             </span>
@@ -110,7 +121,7 @@ export const NewOrderAlertModal = ({ order, isOpen, onClose, onOpenOrder, queueC
             onClick={handleAction}
             className="inline-flex items-center space-x-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-sky-500 transition-colors"
           >
-            <span>View Order</span>
+            <span>{isCustomPack ? 'Review Request' : 'View Order'}</span>
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>

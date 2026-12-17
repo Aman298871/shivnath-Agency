@@ -136,6 +136,10 @@ class NotificationService with WidgetsBindingObserver {
 
   static bool _backgroundHandlerRegistered = false;
   static bool _isRegisteringDeviceToken = false;
+  final StreamController<RemoteMessage> _foregroundMessageController =
+      StreamController<RemoteMessage>.broadcast();
+  Stream<RemoteMessage> get onForegroundMessageStream =>
+      _foregroundMessageController.stream;
   Timer? _retryTimer;
   int _retryAttempt = 0;
 
@@ -293,6 +297,7 @@ class NotificationService with WidgetsBindingObserver {
           'FCM [Foreground]: ${message.notification?.title} - ${message.notification?.body}',
         );
         _showForegroundNotification(message);
+        _foregroundMessageController.add(message);
       });
 
       // 7. Background & Killed state handling (native only)

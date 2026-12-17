@@ -28,8 +28,10 @@ export default function AdminLayout() {
   const seenOrderIdsRef = useRef(new Set());
   const seenFranchiseIdsRef = useRef(new Set());
   const seenStockReqIdsRef = useRef(new Set());
+  const seenCustomPackIdsRef = useRef(new Set());
   const lastKnownOrderIdRef = useRef(0);
   const lastKnownStockReqIdRef = useRef(0);
+  const lastKnownCustomPackIdRef = useRef(0);
   const isBaselineLoadedRef = useRef(false);
 
   const enqueueOrderAlert = useCallback((orderObj) => {
@@ -78,6 +80,7 @@ export default function AdminLayout() {
   // 1. Hydrate unread persistent AdminNotifications (Website Orders + Franchise Registrations) on mount/refresh/login
   const inFlightOrderIdsRef = useRef(new Set());
   const inFlightFranchiseIdsRef = useRef(new Set());
+  const inFlightCustomPackIdsRef = useRef(new Set());
 
   useEffect(() => {
     if (!Array.isArray(notifications) || notifications.length === 0) return;
@@ -116,6 +119,44 @@ export default function AdminLayout() {
             }
           } finally {
             inFlightOrderIdsRef.current.delete(refId);
+          }
+        } else if (
+          nType === 'custom_pack_request' &&
+          !seenCustomPackIdsRef.current.has(refId) &&
+          !inFlightCustomPackIdsRef.current.has(refId)
+        ) {
+          inFlightCustomPackIdsRef.current.add(refId);
+          seenCustomPackIdsRef.current.add(refId);
+          try {
+            const res = await apiClient.get(`/api/orders/custom-requests/${refId}/`);
+            const reqObj = res.data?.request || res.data?.data || res.data || {};
+            enqueueOrderAlert({
+              id: 9000000 + refId,
+              _isCustomPack: true,
+              _customRequestId: refId,
+              _notificationId: n.id,
+              order_code: `CPR-${refId}`,
+              order_source: 'CUSTOM_PACK',
+              customer_name: reqObj.customer_name || reqObj.client_name || n.title || `Custom Pack #${refId}`,
+              items_summary: `${reqObj.bottle_size || ''} ${reqObj.bottle_type || ''} • ${reqObj.quantity || 0} units (Quotation Required)`.trim(),
+              grand_total: 0,
+              created_at: reqObj.created_at || n.timestamp,
+            });
+          } catch {
+            enqueueOrderAlert({
+              id: 9000000 + refId,
+              _isCustomPack: true,
+              _customRequestId: refId,
+              _notificationId: n.id,
+              order_code: `CPR-${refId}`,
+              order_source: 'CUSTOM_PACK',
+              customer_name: n.title || `Custom Pack Request #${refId}`,
+              items_summary: n.message || 'Custom Package Request • Quotation Required',
+              grand_total: 0,
+              created_at: n.timestamp,
+            });
+          } finally {
+            inFlightCustomPackIdsRef.current.delete(refId);
           }
         } else if (
           nType === 'franchise_registration' &&
@@ -193,10 +234,31 @@ export default function AdminLayout() {
       }
     });
 
+    const unsubCustomPack = subscribe('custom_pack.requested', (event) => {
+      if (event?.payload && isRecentEvent(event)) {
+        const cid = Number(event.payload.request_id || event.payload.id || 0);
+        if (cid && !seenCustomPackIdsRef.current.has(cid)) {
+          seenCustomPackIdsRef.current.add(cid);
+          enqueueOrderAlert({
+            id: 9000000 + cid,
+            _isCustomPack: true,
+            _customRequestId: cid,
+            order_code: `CPR-${cid}`,
+            order_source: 'CUSTOM_PACK',
+            customer_name: event.payload.customer_name || event.payload.client_name || `Custom Pack #${cid}`,
+            items_summary: `${event.payload.bottle_size || ''} • ${event.payload.quantity || 0} units (Quotation Required)`.trim(),
+            grand_total: 0,
+            created_at: event.timestamp,
+          });
+        }
+      }
+    });
+
     return () => {
       unsubOrder();
       unsubFranchise();
       unsubStock();
+      unsubCustomPack();
     };
   }, [subscribe, enqueueOrderAlert, enqueueFranchiseAlert, enqueueStockAlert]);
 
@@ -245,6 +307,36 @@ export default function AdminLayout() {
               if (rid && !seenStockReqIdsRef.current.has(rid) && !isCancelled) {
                 seenStockReqIdsRef.current.add(rid);
                 enqueueStockAlert(req);
+              }
+            }
+          }
+        }
+
+        // Poll custom package requests
+        const cpRes = await apiClient.get('/api/orders/custom-requests/');
+        const cpList = cpRes.data?.requests || cpRes.data?.results || cpRes.data?.data || (Array.isArray(cpRes.data) ? cpRes.data : []);
+        if (Array.isArray(cpList) && cpList.length > 0) {
+          const maxCpId = Math.max(...cpList.map((r) => Number(r.id) || 0));
+          if (!isBaselineLoadedRef.current) {
+            lastKnownCustomPackIdRef.current = maxCpId;
+          } else if (maxCpId > lastKnownCustomPackIdRef.current) {
+            const newCps = cpList.filter((r) => Number(r.id) > lastKnownCustomPackIdRef.current);
+            lastKnownCustomPackIdRef.current = maxCpId;
+            for (const cp of newCps) {
+              const cid = Number(cp.id);
+              if (cid && !seenCustomPackIdsRef.current.has(cid) && !isCancelled) {
+                seenCustomPackIdsRef.current.add(cid);
+                enqueueOrderAlert({
+                  id: 9000000 + cid,
+                  _isCustomPack: true,
+                  _customRequestId: cid,
+                  order_code: `CPR-${cid}`,
+                  order_source: 'CUSTOM_PACK',
+                  customer_name: cp.customer_name || cp.client_name || `Custom Pack #${cid}`,
+                  items_summary: `${cp.bottle_size || ''} ${cp.bottle_type || ''} • ${cp.quantity || 0} units (Quotation Required)`.trim(),
+                  grand_total: 0,
+                  created_at: cp.created_at,
+                });
               }
             }
           }
@@ -320,6 +412,12 @@ export default function AdminLayout() {
         queueCount={orderAlertQueue.length}
         onClose={() => dismissCurrentOrderAlert(activeNewOrder)}
         onOpenOrder={async (order) => {
+          if (order?._isCustomPack) {
+            await dismissCurrentOrderAlert(order);
+            const cid = order._customRequestId;
+            navigate(cid ? `/custom-pack-requests?requestId=${encodeURIComponent(cid)}` : '/custom-pack-requests');
+            return;
+          }
           const oid = order.id || order.order_id;
           await dismissCurrentOrderAlert(order);
           navigate(oid ? `/orders?orderId=${encodeURIComponent(oid)}` : '/orders');

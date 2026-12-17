@@ -1,10 +1,17 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../inventory/admin_stock_movement_screen.dart';
 import '../inventory/admin_near_expiry_refill_screen.dart';
 import '../franchises/admin_franchise_detail_screen.dart';
+import '../orders/admin_custom_pack_requests_screen.dart';
 import 'package:intl/intl.dart';
+
+import '../../../core/constants/app_constants.dart';
+import '../../../core/services/api_client.dart';
+import '../../../core/services/session_service.dart';
 
 import '../../../core/services/followup_service.dart';
 import '../../../core/services/lead_service.dart';
@@ -73,6 +80,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   final Set<int> _dismissedNotificationIds = {};
   final Set<int> _shownPopupOrderIds = {};
   final Set<int> _shownPopupFranchiseIds = {};
+  final Set<int> _shownPopupCustomPackIds = {};
   final FranchiseRepository _franchiseRepository = FranchiseRepository();
 
   List<Map<String, dynamic>> _recentOrders = [];
@@ -163,8 +171,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   List<Map<String, String>> _leads = [];
 
   Timer? _liveAlertTimer;
+  StreamSubscription<RemoteMessage>? _fcmSubscription;
   int _lastSeenOrderId = 0;
   int _lastSeenStockReqId = 0;
+  int _lastSeenCustomPackId = 0;
   bool _isCheckingLiveAlerts = false;
 
   @override
@@ -172,12 +182,29 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     super.initState();
     _loadDashboardData();
     _startLiveOrderWatcher();
+    _fcmSubscription = _notificationService.onForegroundMessageStream.listen((
+      RemoteMessage message,
+    ) {
+      if (!mounted) return;
+      final ev = (message.data['event_type'] ??
+              message.data['notification_type'] ??
+              '')
+          .toString()
+          .toLowerCase();
+      if (ev.contains('order') ||
+          ev.contains('custom_pack') ||
+          ev.contains('franchise') ||
+          ev.contains('stock')) {
+        _checkLiveOrdersAndStockRequests();
+      }
+    });
   }
 
   Timer? _initialAlertTimer;
 
   @override
   void dispose() {
+    _fcmSubscription?.cancel();
     _initialAlertTimer?.cancel();
     _liveAlertTimer?.cancel();
     super.dispose();
@@ -317,6 +344,51 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       ),
                     );
                   },
+                );
+                return;
+              }
+            }
+
+            if (nType == 'custom_pack_request' &&
+                refId > 0 &&
+                !_shownPopupCustomPackIds.contains(refId)) {
+              _shownPopupCustomPackIds.add(refId);
+              if (_lastSeenCustomPackId < refId) {
+                _lastSeenCustomPackId = refId;
+              }
+              Map<String, dynamic>? matchedReq;
+              try {
+                final token = await SessionService().getAccessToken();
+                final httpRes = await ApiClient.get(
+                  Uri.parse(
+                    '${AppConstants.apiBaseUrl}/api/orders/custom-requests/$refId/',
+                  ),
+                  headers: (token != null && token.isNotEmpty)
+                      ? {'Authorization': 'Bearer $token'}
+                      : null,
+                );
+                if (httpRes.statusCode == 200) {
+                  final reqDetRes = jsonDecode(httpRes.body);
+                  if (reqDetRes is Map && reqDetRes['success'] == true) {
+                    final raw =
+                        reqDetRes['request'] ??
+                        (reqDetRes['data'] is Map
+                            ? (reqDetRes['data']['request'] ?? reqDetRes['data'])
+                            : reqDetRes['data']);
+                    if (raw is Map) {
+                      matchedReq = Map<String, dynamic>.from(raw);
+                    }
+                  }
+                }
+              } catch (_) {}
+              if (mounted) {
+                await _showCustomPackPopupDialog(
+                  reqId: refId,
+                  reqData: matchedReq,
+                  notifId: nId,
+                  fallbackTitle: n['title']?.toString(),
+                  fallbackMessage: n['message']?.toString(),
+                  fallbackCreatedAt: n['created_at']?.toString(),
                 );
                 return;
               }
@@ -604,11 +676,137 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           }
         }
       }
+      // 3. Check Custom Package Requests (fallback if unread notification was skipped)
+      try {
+        final token = await SessionService().getAccessToken();
+        final cpHttpRes = await ApiClient.get(
+          Uri.parse('${AppConstants.apiBaseUrl}/api/orders/custom-requests/'),
+          headers: (token != null && token.isNotEmpty)
+              ? {'Authorization': 'Bearer $token'}
+              : null,
+        );
+        final cpRes = cpHttpRes.statusCode == 200
+            ? jsonDecode(cpHttpRes.body)
+            : null;
+        if (cpRes is Map && cpRes['success'] == true) {
+          final rawList =
+              (cpRes['requests'] ??
+                      (cpRes['data'] is Map
+                          ? cpRes['data']['requests']
+                          : cpRes['data']))
+                  as List? ??
+              [];
+          int maxCpId = 0;
+          Map<String, dynamic>? newestCp;
+          for (final r in rawList) {
+            if (r is Map) {
+              final id = r['id'] is int
+                  ? r['id'] as int
+                  : int.tryParse('${r['id']}') ?? 0;
+              final st = (r['status'] ?? '').toString().toLowerCase();
+              if (id > maxCpId && (st == 'submitted' || st == 'under_review')) {
+                maxCpId = id;
+                newestCp = Map<String, dynamic>.from(r);
+              }
+            }
+          }
+          if (_lastSeenCustomPackId == 0) {
+            _lastSeenCustomPackId = maxCpId;
+          } else if (maxCpId > _lastSeenCustomPackId &&
+              newestCp != null &&
+              !_shownPopupCustomPackIds.contains(maxCpId)) {
+            _lastSeenCustomPackId = maxCpId;
+            _shownPopupCustomPackIds.add(maxCpId);
+            if (mounted) {
+              await _showCustomPackPopupDialog(
+                reqId: maxCpId,
+                reqData: newestCp,
+              );
+            }
+          }
+        }
+      } catch (_) {}
     } catch (_) {
     } finally {
       _isCheckingLiveAlerts = false;
       _loadActionableAlerts();
     }
+  }
+
+  Future<void> _showCustomPackPopupDialog({
+    required int reqId,
+    Map<String, dynamic>? reqData,
+    int? notifId,
+    String? fallbackTitle,
+    String? fallbackMessage,
+    String? fallbackCreatedAt,
+  }) async {
+    final custName =
+        reqData?['customer_name']?.toString() ??
+        reqData?['client_name']?.toString() ??
+        'Customer';
+    final clientBrand = reqData?['client_name']?.toString() ?? '';
+    final partyLabel =
+        (clientBrand.isNotEmpty && clientBrand != custName)
+            ? '$custName ($clientBrand)'
+            : custName;
+    final bottleSize = reqData?['bottle_size']?.toString() ?? '';
+    final bottleType = reqData?['bottle_type']?.toString() ?? '';
+    final packaging = reqData?['packaging_type']?.toString() ?? '';
+    final labelType = reqData?['label_type']?.toString() ?? '';
+    final petiQty =
+        int.tryParse('${reqData?['peti_quantity'] ?? 0}') ?? 0;
+    final unitsQty = int.tryParse('${reqData?['quantity'] ?? 0}') ?? 0;
+    final qtyLabel = petiQty > 0
+        ? '$petiQty Peti ($unitsQty units)'
+        : (unitsQty > 0 ? '$unitsQty units' : 'Custom Qty');
+    final specParts = [
+      bottleSize,
+      bottleType,
+      packaging,
+      labelType,
+    ].where((e) => e.trim().isNotEmpty).toList();
+    final details = specParts.isNotEmpty
+        ? specParts.join(' • ')
+        : (fallbackMessage?.isNotEmpty == true
+              ? fallbackMessage!
+              : (fallbackTitle ?? 'New Custom Package Request'));
+    final phone = reqData?['customer_phone']?.toString() ?? '';
+    final address = reqData?['delivery_address']?.toString() ?? '';
+    final dateStr =
+        reqData?['created_at']?.toString() ?? fallbackCreatedAt ?? '';
+    final reqStatus =
+        reqData?['status']?.toString() ?? 'submitted';
+
+    _showLiveOrderAlertDialog(
+      type: 'Custom Package Request Received',
+      code: 'CPR-$reqId',
+      partyName: partyLabel,
+      details: details,
+      amountOrQty: qtyLabel,
+      time: dateStr,
+      customerPhone: phone,
+      deliveryAddress: address,
+      fulfillmentSource: 'Custom Pack • Quotation Required',
+      orderStatus: reqStatus,
+      notificationId: notifId,
+      onView: () async {
+        Navigator.of(context, rootNavigator: true).pop();
+        await _markNotifReviewed(notifId);
+        if (!mounted) return;
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => AdminCustomPackRequestsScreen(
+              initialRequestId: reqId,
+            ),
+          ),
+        ).then((_) {
+          _loadActionableAlerts();
+          _loadDashboardData();
+        });
+      },
+    );
   }
 
   void _showLiveOrderAlertDialog({
@@ -841,28 +1039,33 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                               ),
                             ),
                             const SizedBox(width: 8),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  isStockRequest ? 'Quantity' : 'Total Amount',
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    color: Color(0xFF64748B),
+                            Flexible(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text(
+                                    isStockRequest ? 'Quantity' : 'Amount / Qty',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: Color(0xFF64748B),
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  amountOrQty,
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w900,
-                                    color: isStockRequest
-                                        ? const Color(0xFF7C3AED)
-                                        : const Color(0xFF10B981),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    amountOrQty,
+                                    textAlign: TextAlign.right,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w900,
+                                      color: isStockRequest
+                                          ? const Color(0xFF7C3AED)
+                                          : const Color(0xFF10B981),
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ],
                         ),

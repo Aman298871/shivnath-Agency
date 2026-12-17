@@ -24,7 +24,9 @@ export default function Header({ onMenuToggle }) {
     }
     const t = `${n.notification_type || n.type || ''} ${n.title || ''}`.toLowerCase();
     const refId = n.reference_id || n.payload?.reference_id || n.payload?.franchise_id || n.payload?.request_id || n.payload?.order_id;
-    if (t.includes('stock_alert') || t.includes('stock_request') || t.includes('stock request') || t.includes('dealer_stock')) {
+    if (t.includes('custom_pack') || t.includes('custom pack')) {
+      navigate(refId ? `/custom-pack-requests?requestId=${encodeURIComponent(refId)}` : '/custom-pack-requests');
+    } else if (t.includes('stock_alert') || t.includes('stock_request') || t.includes('stock request') || t.includes('dealer_stock')) {
       navigate(refId ? `/plant-stock?tab=requests&requestId=${encodeURIComponent(refId)}` : '/plant-stock?tab=requests');
     } else if (t.includes('franchise') || t.includes('dealer') || t.includes('kyc')) {
       navigate(refId ? `/franchises?franchiseId=${encodeURIComponent(refId)}` : '/franchises');
